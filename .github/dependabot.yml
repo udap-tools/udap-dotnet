@@ -9,7 +9,7 @@ updates:
   - package-ecosystem: "nuget" # See documentation for possible values
     directory: "/" # Location of package manifests
     schedule:
-      interval: "daily"
+      interval: "weekly"
     open-pull-requests-limit: 10
     target-branch: "develop"
     groups:
@@ -37,6 +37,14 @@ updates:
           - "System.Configuration.ConfigurationManager"
           - "System.Security.Cryptography.*"
           - "dotnet-ef"
+        update-types:
+          - "minor"
+          - "patch"
+      # Everything not claimed by a group above: one pull request a week for the minor and patch
+      # updates, so one merge means one build on develop. A major stays its own pull request.
+      minor-and-patch:
+        patterns:
+          - "*"
         update-types:
           - "minor"
           - "patch"

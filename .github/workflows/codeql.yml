@@ -3,13 +3,26 @@ name: "CodeQL"
 on:
   push:
     branches: [ "main", "develop" ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
   pull_request:
     branches: [ "main", "develop" ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
   schedule:
     - cron: '43 1 * * 6'
 
 permissions:
   contents: read
+
+# A newer push to the same branch or pull request replaces the analysis still running for it.
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analyze:

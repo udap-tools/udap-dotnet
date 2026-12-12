@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using Duende.IdentityModel;
 using Duende.IdentityModel.Client;
 using Microsoft.IdentityModel.Tokens;
@@ -31,6 +32,7 @@ public class AccessTokenRequestForAuthorizationCodeBuilder
     private readonly string? _redirectUri;
     private readonly DateTime _now;
     private readonly List<X509Certificate2> _certificates;
+    private readonly Dictionary<string, object> _extensions = [];
 
     private AccessTokenRequestForAuthorizationCodeBuilder(string? clientId, string? tokenEndpoint, List<X509Certificate2> certificates, string? redirectUri, string? code)
     {
@@ -86,6 +88,16 @@ public class AccessTokenRequestForAuthorizationCodeBuilder
     }
 
     /// <summary>
+    /// Add an Authorization Extension Object to the Authentication Token's <c>extensions</c> claim.
+    /// Do not use it after a Pushed Authorization Request: the extension objects were sent there.
+    /// </summary>
+    public AccessTokenRequestForAuthorizationCodeBuilder WithExtension<T>(string key, T value) where T : class
+    {
+        _extensions[key] = JsonSerializer.Deserialize<JsonElement>(JsonSerializer.Serialize(value));
+        return this;
+    }
+
+    /// <summary>
     /// Build an <see cref="UdapAuthorizationCodeTokenRequest"/>
     /// </summary>
     /// <param name="algorithm"></param>
@@ -119,6 +131,12 @@ public class AccessTokenRequestForAuthorizationCodeBuilder
             _now,
             _now.AddMinutes(5)
         );
+
+        if (_extensions.Count != 0)
+        {
+            var payload = jwtPayload as Dictionary<string, object>;
+            payload.Add(UdapConstants.JwtClaimTypes.Extensions, _extensions);
+        }
 
         return SignedSoftwareStatementBuilder<JwtPayLoadExtension>
             .Create(_certificates, jwtPayload)

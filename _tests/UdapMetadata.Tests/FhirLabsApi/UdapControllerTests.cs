@@ -352,6 +352,26 @@ public class UdapControllerTests : IClassFixture<ApiTestFixture>
         Assert.DoesNotContain("tefca_ias", ReadArray(root, "udap_authorization_extensions_supported"));
     }
 
+    /// <summary>
+    /// A configured Pushed Authorization Request endpoint (RFC 9126) is published in the metadata and,
+    /// because clients only trust signed endpoints, as a claim in signed_metadata.
+    /// </summary>
+    [Fact]
+    public async Task PushedAuthorizationRequestEndpoint_IsPublishedAndSigned()
+    {
+        var httpClient = _fixture.CreateClient();
+
+        var metadata = await httpClient.GetFromJsonAsync<JsonDocument>("fhir/r4/.well-known/udap");
+        Assert.NotNull(metadata);
+
+        var endpoint = metadata.RootElement.GetProperty("pushed_authorization_request_endpoint").GetString();
+        Assert.EndsWith("/connect/par", endpoint);
+
+        var signedMetadata = new JwtSecurityTokenHandler().ReadJwtToken(
+            metadata.RootElement.GetProperty("signed_metadata").GetString());
+        Assert.Equal(endpoint, signedMetadata.Claims.Single(c => c.Type == "pushed_authorization_request_endpoint").Value);
+    }
+
     private static List<string?> ReadArray(JsonDocument json, string property) =>
         json.RootElement.GetProperty(property).EnumerateArray().Select(e => e.GetString()).ToList();
 

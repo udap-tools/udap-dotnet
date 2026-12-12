@@ -41,6 +41,12 @@ public class SignedMetadataConfig
 
     public string RegistrationEndpoint { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The authorization server's Pushed Authorization Request endpoint (RFC 9126). Optional: when set it
+    /// is published as <c>pushed_authorization_request_endpoint</c> in the metadata and in signed_metadata.
+    /// </summary>
+    public string? PushedAuthorizationRequestEndpoint { get; set; }
+
 }
 
 public static class DefaultAlgorithms

@@ -56,6 +56,20 @@ internal static class SignedMetadataEndpoints
                 $"signed_metadata is missing the {UdapConstants.Discovery.AuthorizationEndpoint} claim, which is required when the metadata includes one.");
         }
 
+        // Optional. A PAR endpoint is only used when signed_metadata names it; one that appears in the plain
+        // JSON alone is dropped by Apply.
+        var pushedAuthorization = Claim(jwt, UdapConstants.Discovery.PushedAuthorizationRequestEndpoint);
+        if (pushedAuthorization != null)
+        {
+            endpoints[UdapConstants.Discovery.PushedAuthorizationRequestEndpoint] = pushedAuthorization;
+        }
+        else if (unsignedMetadata.PushedAuthorizationRequestEndpoint.IsPresent())
+        {
+            logger.LogWarning(
+                "UDAP metadata lists {Endpoint} ({Unsigned}) but signed_metadata does not; ignoring it",
+                UdapConstants.Discovery.PushedAuthorizationRequestEndpoint, unsignedMetadata.PushedAuthorizationRequestEndpoint);
+        }
+
         using (var document = JsonDocument.Parse(JsonSerializer.Serialize(endpoints)))
         {
             var error = UdapDiscoveryDocumentResponse.ValidateEndpoints(document.RootElement, policy);
@@ -88,6 +102,11 @@ internal static class SignedMetadataEndpoints
         {
             metadata.AuthorizationEndpoint = authorization;
         }
+
+        metadata.PushedAuthorizationRequestEndpoint =
+            endpoints.TryGetValue(UdapConstants.Discovery.PushedAuthorizationRequestEndpoint, out var pushedAuthorization)
+                ? pushedAuthorization
+                : null;
     }
 
     private static string? Claim(JsonWebToken jwt, string name) =>
@@ -98,6 +117,7 @@ internal static class SignedMetadataEndpoints
         UdapConstants.Discovery.TokenEndpoint => metadata.TokenEndpoint,
         UdapConstants.Discovery.RegistrationEndpoint => metadata.RegistrationEndpoint,
         UdapConstants.Discovery.AuthorizationEndpoint => metadata.AuthorizationEndpoint,
+        UdapConstants.Discovery.PushedAuthorizationRequestEndpoint => metadata.PushedAuthorizationRequestEndpoint,
         _ => null
     };
 }

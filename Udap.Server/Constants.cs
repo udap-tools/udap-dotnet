@@ -30,6 +30,19 @@ namespace Udap.Server
             public const string DiscoveryConfiguration = ".well-known/udap";
             public const string Register = ConnectPathPrefix + "/register";
             public const string Token = ConnectPathPrefix + "/token";
+            public const string PushedAuthorization = ConnectPathPrefix + "/par";
+        }
+
+        public static class PushedAuthorization
+        {
+            /// <summary>
+            /// Entry the server adds to the stored pushed parameters, and then to the authorization code's
+            /// properties: the JSON of the Authorization Extension Objects validated at the PAR endpoint.
+            /// </summary>
+            public const string ExtensionsParameter = "udap_pushed_extensions";
+
+            /// <summary>Prefix of the request_uri values the PAR endpoint issues (RFC 9126).</summary>
+            public const string RequestUriPrefix = "urn:ietf:params:oauth:request_uri:";
         }
 
         public static class TieredOAuthConstants

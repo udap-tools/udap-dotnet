@@ -32,8 +32,10 @@ public class UdapTokenResponseMiddleware
 
     public async Task Invoke(HttpContext context)
     {
+        // The PAR endpoint authenticates the client the same way and reports errors the same way (RFC 9126 2.3).
         var isTokenEndpoint = context.Request.Path.Value != null
-                              && context.Request.Path.Value.Contains("connect/token");
+                              && (context.Request.Path.Value.Contains("connect/token")
+                                  || context.Request.Path.Value.Contains("connect/par"));
 
         if (!isTokenEndpoint)
         {

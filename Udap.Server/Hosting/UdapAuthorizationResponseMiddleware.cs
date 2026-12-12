@@ -92,7 +92,12 @@ internal class UdapAuthorizationResponseMiddleware
         {
             var requestParams = await ReadRequestParametersAsync(context);
 
-            if (requestParams.Count != 0)
+            // A request that only references a pushed authorization request (RFC 9126) carries client_id and
+            // request_uri: state and scope were pushed, and were checked at the PAR endpoint.
+            var usesPushedParameters = requestParams.Get(AuthorizeRequest.RequestUri)
+                ?.StartsWith(Constants.PushedAuthorization.RequestUriPrefix, StringComparison.Ordinal) == true;
+
+            if (requestParams.Count != 0 && !usesPushedParameters)
             {
                 // Check if state is required:
                 // 1. Explicit config (ForceStateParamOnAuthorizationCode)

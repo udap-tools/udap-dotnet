@@ -8,11 +8,13 @@
 #endregion
 
 using Duende.IdentityServer.Hosting.DynamicProviders;
+using Duende.IdentityServer.ResponseHandling;
 using Duende.IdentityServer.Services;
 using Duende.IdentityServer.Stores;
 using Duende.IdentityServer.Validation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Udap.Server.ResponseHandling;
 using Udap.Server.Storage.Stores;
 using Udap.Server.Validation;
 using Udap.Server.Validation.Default;
@@ -35,6 +37,11 @@ public static class IdentityServerBuilderExtensionsAdditional
         builder.Services.TryAddTransient<IReplayCache, DefaultReplayCache>();
         builder.Services.TryAddTransient<IUdapAuthorizationExtensionValidator, DefaultUdapAuthorizationExtensionValidator>();
         builder.Services.TryAddTransient<ICustomTokenRequestValidator, UdapCustomTokenRequestValidator>();
+        // Pushed Authorization Requests (RFC 9126): validate the Authorization Extension Objects at the PAR
+        // endpoint and carry them to the authorization code. Like the line above, these only take effect when
+        // registered before AddIdentityServer, which adds its defaults with TryAdd.
+        builder.Services.TryAddTransient<ICustomAuthorizeRequestValidator, UdapCustomAuthorizeRequestValidator>();
+        builder.Services.TryAddTransient<IAuthorizeResponseGenerator, UdapAuthorizeResponseGenerator>();
         builder.Services.AddTransient<ISecretParser, UdapJwtBearerClientAssertionSecretParser>();
         builder.Services.AddTransient<ISecretValidator, UdapJwtSecretValidator>();
 

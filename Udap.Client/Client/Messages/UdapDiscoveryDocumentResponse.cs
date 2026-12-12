@@ -152,6 +152,15 @@ public class UdapDiscoveryDocumentResponse : ProtocolResponse
     /// </summary>
     public string? RegistrationEndpoint => Endpoint(UdapConstants.Discovery.RegistrationEndpoint);
 
+    /// <summary>
+    /// Gets the Pushed Authorization Request endpoint URL (RFC 9126), or null when the server has none.
+    /// Once signed metadata has been validated, only an endpoint named there is returned.
+    /// </summary>
+    public string? PushedAuthorizationRequestEndpoint =>
+        _signedEndpoints != null
+            ? _signedEndpoints.GetValueOrDefault(UdapConstants.Discovery.PushedAuthorizationRequestEndpoint)
+            : TryGetString(UdapConstants.Discovery.PushedAuthorizationRequestEndpoint);
+
     // Endpoint values taken from validated signed_metadata. The UDAP Security IG gives them
     // precedence over the plain JSON, so once set they are what the endpoint properties return.
     private Dictionary<string, string>? _signedEndpoints;

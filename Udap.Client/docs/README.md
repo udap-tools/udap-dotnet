@@ -192,6 +192,53 @@ services.AddScoped<TrustChainValidator>(sp => new TrustChainValidator(new X509Ch
 services.AddHttpClient<IUdapClient, UdapClient>();
 ```
 
+### Pushed Authorization Requests (PAR)
+
+A server that accepts Pushed Authorization Requests ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126))
+publishes `pushed_authorization_request_endpoint`. After `ValidateResource`, read it from
+`udapClient.UdapServerMetadata.PushedAuthorizationRequestEndpoint`. It is null when the server has none.
+
+The client only trusts the endpoint when it is a claim in the server's `signed_metadata`. A value that
+appears only in the unsigned metadata is dropped, with a warning in the log.
+
+Build the request with `PushedAuthorizationRequestBuilder` (Udap.Model) and send it with
+`IUdapClient.PushAuthorizationRequest`:
+
+```csharp
+var parRequest = PushedAuthorizationRequestBuilder
+    .Create(clientId, parEndpoint, clientCertificate)
+    .WithScope("openid user/*.read")
+    .WithRedirectUri(redirectUri)
+    .WithState(state)
+    .WithCodeChallenge(codeChallenge)                 // PKCE, S256
+    .WithExtension(UdapConstants.UdapAuthorizationExtensions.Hl7B2B, b2bExtension)
+    .Build();                                         // RS256 by default
+
+var parResponse = await udapClient.PushAuthorizationRequest(parRequest);
+
+if (parResponse.IsError)
+{
+    // Refused by the server, or never sent. parResponse.Error says which.
+}
+
+// Send the browser to the authorization endpoint with only these two parameters.
+var authorizeUrl = $"{authorizationEndpoint}?client_id={clientId}&request_uri={Uri.EscapeDataString(parResponse.RequestUri!)}";
+```
+
+- `PushAuthorizationRequest` only posts to the endpoint the server signed. If the request's address is not
+  exactly the `pushed_authorization_request_endpoint` from the validated metadata, or `ValidateResource` has
+  not succeeded, nothing is sent: the response has `IsError` set and the `TokenError` event is raised. A
+  refusal from the server raises `TokenError` too.
+- The client authenticates at the PAR endpoint as it does at the token endpoint. Authorization Extension
+  Objects go in this request's client assertion, not in the later token request.
+- The assertion's `aud` defaults to the PAR endpoint. `WithAudience` changes it; a server also accepts its
+  token endpoint or its base URL.
+- The `request_uri` is short lived and single use. Build the token request afterwards with
+  `AccessTokenRequestForAuthorizationCodeBuilder` as usual: it gets a new client assertion with no
+  extension objects.
+
+This follows a draft UDAP profile of PAR, so expect changes.
+
 ### TLS 1.3 only
 
 `RequireTls13()` restricts a client to TLS 1.3; servers that can't negotiate it are refused. It is opt-in: without it the operating system's defaults apply.

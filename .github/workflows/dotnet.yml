@@ -1,4 +1,6 @@
-# Builds and tests every branch and every pull request into main or develop.
+# Builds and tests main, develop and every pull request into them. A branch without a pull request
+# is not built: the pull request run covers it, and building on push as well ran everything twice.
+# Changes that only touch documentation or the Dependabot configuration are skipped.
 # Version tags are left to release.yml; the tagged commit was already built on its branch.
 # For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-net
 
@@ -6,9 +8,17 @@ name: .NET
 
 on:
   push:
-    branches: [ "**" ]
+    branches: [ "main", "develop" ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
   pull_request:
     branches: [ "main", "develop" ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
 
 permissions:
   contents: read

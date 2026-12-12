@@ -12,7 +12,8 @@
       "SignedMetadataConfig": {
         "AuthorizationEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/authorize",
         "TokenEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/token",
-        "RegistrationEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/register"
+        "RegistrationEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/register",
+        "PushedAuthorizationRequestEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/par"
       }
     },
     {
@@ -20,7 +21,8 @@
       "SignedMetadataConfig": {
         "AuthorizationEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/authorize",
         "TokenEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/token",
-        "RegistrationEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/register"
+        "RegistrationEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/register",
+        "PushedAuthorizationRequestEndpoint": "https://udap-auth-server.dev.localhost:5002/connect/par"
       }
     },
     {
@@ -28,7 +30,8 @@
       "SignedMetadataConfig": {
         "AuthorizationEndpoint": "https://securedcontrols.net/connect/authorize",
         "TokenEndpoint": "https://securedcontrols.net/connect/token",
-        "RegistrationEndpoint": "https://securedcontrols.net/connect/register"
+        "RegistrationEndpoint": "https://securedcontrols.net/connect/register",
+        "PushedAuthorizationRequestEndpoint": "https://securedcontrols.net/connect/par"
       }
     }
   ]

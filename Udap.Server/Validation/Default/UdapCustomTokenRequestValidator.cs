@@ -92,6 +92,29 @@ public class UdapCustomTokenRequestValidator : ICustomTokenRequestValidator
             extensions = PayloadSerializer.Deserialize(extensionsElement, _customDeserializers);
         }
 
+        // After a Pushed Authorization Request (RFC 9126) the Authorization Extension Objects were sent, and
+        // validated, at the PAR endpoint. They apply to this token request, and the client must not send them
+        // again in this Authentication Token.
+        if (request.AuthorizationCode?.Properties != null
+            && request.AuthorizationCode.Properties.TryGetValue(Constants.PushedAuthorization.ExtensionsParameter, out var pushedExtensionsJson))
+        {
+            if (extensions is { Count: > 0 })
+            {
+                _logger.LogError(
+                    "client_id {ClientId} sent authorization extension objects at the token endpoint after a pushed authorization request",
+                    request.ClientId);
+
+                context.Result = new TokenRequestValidationResult(
+                    request,
+                    "invalid_request",
+                    "Authorization extension objects were sent with the pushed authorization request and must not be sent again in the token request");
+
+                return;
+            }
+
+            extensions = ReadPushedExtensions(pushedExtensionsJson);
+        }
+
         var communityId = request.Client.ClientSecrets
             .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)
             ?.Value;
@@ -259,6 +282,26 @@ public class UdapCustomTokenRequestValidator : ICustomTokenRequestValidator
     {
         var scopes = request.ValidatedResources?.RawScopeValues ?? request.RequestedScopes;
         return scopes?.ToList();
+    }
+
+    private Dictionary<string, object>? ReadPushedExtensions(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+
+            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.EnumerateObject().Any())
+            {
+                return null;
+            }
+
+            return PayloadSerializer.Deserialize(document.RootElement.Clone(), _customDeserializers);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogError(ex, "Could not read the authorization extension objects stored with the pushed authorization request");
+            return null;
+        }
     }
 
     private static bool IsUdapClient(ValidatedTokenRequest request)

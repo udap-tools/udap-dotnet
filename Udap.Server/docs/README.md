@@ -133,8 +133,16 @@ in the UDAP metadata and in `signed_metadata`. `Udap.Client` only uses a PAR end
 Clients build the request with `PushedAuthorizationRequestBuilder` (Udap.Model) and send it with
 `HttpClient.PushAuthorizationAsync` (Duende.IdentityModel).
 
-Not covered yet: signed Request Objects (JAR, RFC 9101) inside a PAR, validating the `id_token` of the
-paper's `udap-user-id-token` extension object, and Tiered OAuth (`idp`) started from a pushed request.
+Not covered yet:
+
+- Validating the `id_token` of the paper's `udap-user-id-token` extension object, and using it to identify
+  the user at the authorization endpoint. This is the case PAR is aimed at: the user has already proved
+  their identity to an identity service through the client app, and the app presents that `id_token` to
+  the data holder. Only the constant names exist today.
+- Signed Request Objects (JAR, RFC 9101) inside a PAR.
+
+PAR is not meant to be combined with Tiered OAuth, and an `idp` parameter in a pushed request does not
+start a Tiered OAuth login.
 
 ## Community Validation Rules
 

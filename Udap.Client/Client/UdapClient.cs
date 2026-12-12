@@ -263,6 +263,53 @@ namespace Udap.Client
         }
         
         
+        /// <inheritdoc />
+        public async Task<PushedAuthorizationResponse> PushAuthorizationRequest(
+            PushedAuthorizationRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            // UdapServerMetadata only carries a PAR endpoint the server put in signed_metadata, so comparing
+            // against it is what keeps the client assertion from being posted to an unsigned endpoint.
+            // Exact comparison: SSRAA does not normalize URIs.
+            var signedEndpoint = UdapServerMetadata?.PushedAuthorizationRequestEndpoint;
+            string? refusal = null;
+
+            if (UdapServerMetadata == null)
+            {
+                refusal = "Pushed authorization request not sent: no validated UDAP metadata. Call ValidateResource first.";
+            }
+            else if (string.IsNullOrEmpty(signedEndpoint))
+            {
+                refusal = "Pushed authorization request not sent: the server's signed_metadata has no pushed_authorization_request_endpoint.";
+            }
+            else if (!string.Equals(request.Address, signedEndpoint, StringComparison.Ordinal))
+            {
+                refusal = $"Pushed authorization request not sent: {request.Address} is not the pushed_authorization_request_endpoint in the server's signed_metadata ({signedEndpoint}).";
+            }
+
+            if (refusal != null)
+            {
+                NotifyTokenError(refusal);
+                return ProtocolResponse.FromException<PushedAuthorizationResponse>(new InvalidOperationException(refusal), refusal);
+            }
+
+            var response = await _httpClient.PushAuthorizationAsync(request, cancellationToken);
+
+            var errorDescription = response.Json?.TryGetString(Duende.IdentityModel.OidcConstants.TokenResponse.ErrorDescription);
+
+            if (response.IsError)
+            {
+                NotifyTokenError($"Pushed authorization request failed: {response.Error} {errorDescription}".TrimEnd());
+            }
+
+            // Never the request_uri itself.
+            _logger.LogDebug(
+                "Pushed authorization response: status {StatusCode}, error {Error} {ErrorDescription}, expires in {ExpiresIn}",
+                response.HttpStatusCode, response.Error, errorDescription, response.ExpiresIn);
+
+            return response;
+        }
+
         /// <summary>
         /// Sends a token request using the authorization_code grant type.
         /// </summary>

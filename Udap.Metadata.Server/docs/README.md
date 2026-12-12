@@ -77,12 +77,18 @@ udap.metadata.options.json:
       "SignedMetadataConfig": {
         "AuthorizationEndpoint": "https://securedcontrols.net:5001/connect/authorize",
         "TokenEndpoint": "https://securedcontrols.net:5001/connect/token",
-        "RegistrationEndpoint": "https://securedcontrols.net:5001/connect/register"
+        "RegistrationEndpoint": "https://securedcontrols.net:5001/connect/register",
+        "PushedAuthorizationRequestEndpoint": "https://securedcontrols.net:5001/connect/par"
       }
     }
   ]
 }
 ```
+
+`PushedAuthorizationRequestEndpoint` is optional. Set it when the authorization server accepts
+Pushed Authorization Requests ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)). It is then published as
+`pushed_authorization_request_endpoint` in the metadata and as a claim in `signed_metadata`; leave it out
+and neither appears. See [Pushed Authorization Requests](../../Udap.Server/docs/README.md#pushed-authorization-requests-par).
 
 ## UDAP Metadata Options
 

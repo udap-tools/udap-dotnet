@@ -124,6 +124,8 @@ services.AddOpenIddict()
 | `UdapJwtBearerClientAssertionSecretParser` | `ISecretParser` | Rewrite as OpenIddict handler for `ExtractTokenRequestContext` or `ProcessAuthenticationContext` |
 | `UdapJwtSecretValidator` | `ISecretValidator` | Rewrite as OpenIddict handler for `ValidateTokenRequestContext` |
 | `UdapCustomTokenRequestValidator` | `ICustomTokenRequestValidator` | Rewrite as OpenIddict handler — hl7-b2b/TEFCA extension enforcement |
+| `UdapCustomAuthorizeRequestValidator` | `ICustomAuthorizeRequestValidator` | PAR only: validates extension objects in the pushed client assertion. Rewrite as a handler on OpenIddict's pushed authorization endpoint events |
+| `UdapAuthorizeResponseGenerator` | Extends `AuthorizeResponseGenerator` | PAR only: copies the validated extension objects onto the authorization code (`AuthorizationCode.Properties`). No base class equivalent — carry them on the authorization code's principal or properties in a sign-in handler |
 | `UdapTokenResponseGenerator` | Extends `TokenResponseGenerator` | No base class equivalent in OpenIddict — rewrite as `HandleTokenRequestContext` handler |
 | `UdapInMemoryResourceStore` | `IResourceStore` | Replace with `IOpenIddictScopeManager` — scope expansion logic stays |
 | `UdapDiscoveryEndpoint` | Registered as Duende `Endpoint` | Rewrite as ASP.NET Core middleware or controller |
@@ -219,6 +221,8 @@ All example auth servers need their startup rewritten:
 | `ISecretParser` | `IOpenIddictServerHandler<ExtractTokenRequestContext>` or `ProcessAuthenticationContext` handler |
 | `ISecretValidator` | `IOpenIddictServerHandler<ValidateTokenRequestContext>` handler |
 | `ICustomTokenRequestValidator` | `IOpenIddictServerHandler<ValidateTokenRequestContext>` handler |
+| `ICustomAuthorizeRequestValidator` (PAR) | Handler on the pushed authorization endpoint's validation event (OpenIddict 6.1+; enable with `SetPushedAuthorizationEndpointUris`) |
+| `PushedAuthorizationRequests` table | No separate table. Since 6.1.0 a pushed request is a "request token" persisted in OpenIddict's tokens table with the other tokens (6.1.0 release notes) |
 | `ITokenService` | `IOpenIddictTokenManager` |
 | `IProfileService` | `IOpenIddictServerHandler<HandleUserInfoRequestContext>` handler or claims transformation |
 | `IIdentityServerInteractionService` | No direct equivalent — use ASP.NET Core auth + `IOpenIddictAuthorizationManager` |

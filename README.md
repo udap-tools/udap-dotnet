@@ -62,6 +62,8 @@ UDAP is a PKI extension profile to OAuth 2.0. One or more PKIs can be hosted by 
 | [Consumer-Facing](http://hl7.org/fhir/us/udap-security/consumer.html) (authorization_code) | :white_check_mark: |
 | [Business-to-Business](http://hl7.org/fhir/us/udap-security/b2b.html) (client_credentials) | :white_check_mark: |
 | [Tiered OAuth](http://hl7.org/fhir/us/udap-security/user.html) — federated user authentication | :white_check_mark: |
+| [Pushed Authorization Requests](Udap.Server/docs/README.md#pushed-authorization-requests-par) (RFC 9126) — client authenticated and extension objects validated before the user is involved. Follows a draft UDAP profile, "PAR without JAR" | :white_check_mark: |
+| Signed Request Objects (JAR, RFC 9101) inside a pushed request | :x: |
 
 </details>
 

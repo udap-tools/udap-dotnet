@@ -63,6 +63,22 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "dotnet-ef"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Text.Json"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Configuration.ConfigurationManager"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.SourceLink.*"
+        update-types: ["version-update:semver-major"]
+      # These follow the .NET major: their 11.x releases depend on the 11.x Microsoft.Extensions
+      # and EF Core packages ignored above, so a major here pulls the new .NET major in with it.
+      - dependency-name: "Npgsql*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Serilog.AspNetCore"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Serilog.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Serilog.Settings.Configuration"
+        update-types: ["version-update:semver-major"]
       # Microsoft.Data.SqlClient 8 needs System.Security.Cryptography.Pkcs >= 10.0.15,
       # a downgrade conflict (NU1109) with the net8/net9 pins.
       - dependency-name: "Microsoft.Data.SqlClient"
@@ -73,6 +89,10 @@ updates:
     schedule:
       interval: "weekly"
     target-branch: "develop"
+    # Feature bands and patches of the current SDK only; a new SDK major is a target framework decision.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # The workflows pin every action to a commit; this keeps those pins current.
   - package-ecosystem: "github-actions"

@@ -103,6 +103,36 @@ The `UdapMetadataOptions` class defines the configurable properties:
 - **UdapMetadataConfigs**: Array of community-specific metadata configurations
 - **CertificateResolveTimeoutSeconds**: Timeout in seconds for certificate resolution (default: 10)
 
+### Per-community overrides
+
+A community entry in `UdapMetadataConfigs` can replace some root-level values for that community only. A field left out (or empty) falls back to the root value.
+
+- **ScopesSupported**
+- **UdapAuthorizationExtensionsSupported**
+- **UdapAuthorizationExtensionsRequired**
+- **UdapCertificationsSupported**
+- **UdapCertificationsRequired**
+- **SignedMetadataConfig.RegistrationSigningAlgorithms** / **TokenSigningAlgorithms** (replace the root signing algorithm lists)
+
+For example, a TEFCA community that offers no `user/` scopes and supports `tefca_ias`:
+
+```json
+{
+  "ScopesSupported": [ "openid", "system/*.read", "user/*.read", "patient/*.read" ],
+  "UdapAuthorizationExtensionsSupported": [ "hl7-b2b" ],
+
+  "UdapMetadataConfigs": [
+    {
+      "Community": "urn:oid:2.16.840.1.113883.3.7204.1.5",
+      "ScopesSupported": [ "openid", "system/*.read", "patient/*.read" ],
+      "UdapAuthorizationExtensionsSupported": [ "hl7-b2b", "tefca_ias" ],
+      "UdapAuthorizationExtensionsRequired": [ "hl7-b2b" ],
+      "SignedMetadataConfig": { "...": "..." }
+    }
+  ]
+}
+```
+
 ### Extending Metadata
 
 Any extra properties in your `udap.metadata.options.json` file not listed above will be loaded and made available in the published metadata via the `ExtensionData` dictionary.

@@ -8,6 +8,8 @@ EXPOSE 443
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG BUILD_CONFIGURATION=Release
+# The deploy tag's version (cloudbuild.yaml passes TAG_NAME); a local build keeps the default.
+ARG TAG_NAME=1.0.0
 WORKDIR /src
 
 COPY ["Udap.Proxy.Server.csproj", "."]
@@ -16,11 +18,12 @@ COPY . .
 
 ENV GCPDeploy=true
 
-RUN dotnet build "Udap.Proxy.Server.csproj" -c $BUILD_CONFIGURATION -o /app/build
+RUN dotnet build "Udap.Proxy.Server.csproj" -c $BUILD_CONFIGURATION -o /app/build /p:Version=$TAG_NAME
 
 FROM build AS publish
 ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "./Udap.Proxy.Server.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false
+ARG TAG_NAME=1.0.0
+RUN dotnet publish "./Udap.Proxy.Server.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false /p:Version=$TAG_NAME
 
 FROM base AS final
 WORKDIR /app

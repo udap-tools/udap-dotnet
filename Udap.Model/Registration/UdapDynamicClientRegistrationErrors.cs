@@ -17,6 +17,13 @@ public static class UdapDynamicClientRegistrationErrors
     public const string InvalidClientMetadata = "invalid_client_metadata";
     public const string InvalidSoftwareStatement = "invalid_software_statement";
     public const string UnapprovedSoftwareStatement = "unapproved_software_statement";
+
+    /// <summary>
+    /// The requested scope is invalid, unknown, or not permitted. Defined by
+    /// <a href="https://datatracker.ietf.org/doc/html/rfc6749#section-5.2">rfc6749 section 5.2</a>;
+    /// trust community profiles may require it at registration as well.
+    /// </summary>
+    public const string InvalidScope = "invalid_scope";
 }
 
 public static class UdapDynamicClientRegistrationErrorDescriptions
@@ -30,6 +37,7 @@ public static class UdapDynamicClientRegistrationErrorDescriptions
     public const string ExpExpired = "software_statement exp is expired";
     public const string ExpExceedsMaxLifetime = "software_statement exp exceeds the maximum lifetime of {0} seconds from iat";
     public const string CannotFindorParseX5c = "software_statement x5c cannot find or parse";
+    public const string X5cMissingIssuingIntermediate = "software_statement x5c must contain the signing certificate followed by the intermediate that issued it";
     public const string IssuedAtMissing = "software_statement iat is missing";
     public const string IssuedAtInFuture = "software_statement iat is in the future";
     public const string FailedTokenValidation = "Failed JsonWebTokenHandler.ValidateToken";

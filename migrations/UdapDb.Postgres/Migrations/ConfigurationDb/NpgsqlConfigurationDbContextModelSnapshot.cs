@@ -19,7 +19,7 @@ namespace UdapDb.Postgres.Migrations.ConfigurationDb
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("udap")
-                .HasAnnotation("ProductVersion", "10.0.8")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -518,6 +518,10 @@ namespace UdapDb.Postgres.Migrations.ConfigurationDb
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("logo_uri");
+
+                    b.Property<int?>("MaxPrivateKeyJwtLifetime")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_private_key_jwt_lifetime");
 
                     b.Property<bool>("NonEditable")
                         .HasColumnType("boolean")

@@ -245,12 +245,32 @@ namespace Udap.Common.Certificates
                 anchorCertificates,
                 anchors,
                 null,
+                true,
                 cancellationToken);
         }
 
         /// <summary>
         /// Validates whether the specified certificate is trusted, applying the chain-length limit configured
-        /// for <paramref name="communityName"/> in <see cref="TrustChainValidatorOptions"/>.
+        /// for <paramref name="communityName"/> in <see cref="TrustChainValidatorOptions"/>. Missing intermediates
+        /// may be downloaded from AIA URLs.
+        /// </summary>
+        public Task<ChainValidationResult> IsTrustedCertificateAsync(
+            string clientName,
+            X509Certificate2 certificate,
+            X509Certificate2Collection? intermediateCertificates,
+            X509Certificate2Collection anchorCertificates,
+            IEnumerable<Anchor>? anchors,
+            string? communityName,
+            CancellationToken cancellationToken = default)
+        {
+            return IsTrustedCertificateAsync(clientName, certificate, intermediateCertificates, anchorCertificates, anchors,
+                communityName, true, cancellationToken);
+        }
+
+        /// <summary>
+        /// Validates whether the specified certificate is trusted, applying the chain-length limit configured
+        /// for <paramref name="communityName"/> in <see cref="TrustChainValidatorOptions"/>, and controls whether
+        /// missing intermediates may be downloaded from Authority Information Access (AIA) URLs.
         /// </summary>
         /// <param name="clientName">A display name for the client, used in log messages.</param>
         /// <param name="certificate">The end-entity certificate to validate.</param>
@@ -262,6 +282,8 @@ namespace Udap.Common.Certificates
         /// When <c>null</c>, the community of the matching <see cref="Anchor"/> in <paramref name="anchors"/> is used,
         /// and when that is unknown too, only <see cref="TrustChainValidatorOptions.MaxChainLength"/> applies.
         /// </param>
+        /// <param name="allowAiaDownload">When false, the chain is built only from <paramref name="intermediateCertificates"/>
+        /// and <paramref name="anchorCertificates"/>; no intermediate is fetched from an AIA URL. CRL checking is unaffected.</param>
         /// <param name="cancellationToken">A token to cancel the operation.</param>
         /// <returns>A <see cref="ChainValidationResult"/> containing the validation outcome, chain elements, and community identifier.</returns>
         public async Task<ChainValidationResult> IsTrustedCertificateAsync(
@@ -271,6 +293,7 @@ namespace Udap.Common.Certificates
             X509Certificate2Collection anchorCertificates,
             IEnumerable<Anchor>? anchors,
             string? communityName,
+            bool allowAiaDownload,
             CancellationToken cancellationToken = default)
         {
             var roots = new X509Certificate2Collection(anchorCertificates);
@@ -310,7 +333,8 @@ namespace Udap.Common.Certificates
                 }
 
                 // Build the chain
-                var bcChain = await BuildChainAsync(bcLeaf, bcIntermediates, bcAnchors, cancellationToken);
+                var aiaFetched = new List<(string Url, BcX509Certificate Certificate)>();
+                var bcChain = await BuildChainAsync(bcLeaf, bcIntermediates, bcAnchors, allowAiaDownload, aiaFetched, cancellationToken);
 
                 // Map back to .NET certs and build chain element info
                 var chainElements = new List<ChainElementInfo>();
@@ -337,6 +361,11 @@ namespace Udap.Common.Certificates
                 var nameConstraintProblems = reachesAnchor
                     ? CheckNameConstraints(bcChain)
                     : new Dictionary<int, ChainProblem>();
+
+                if (reachesAnchor)
+                {
+                    await ConfirmAiaDownloadsAsync(bcChain, aiaFetched, cancellationToken);
+                }
 
                 // Number of intermediate CA certificates, excluding self-issued ones, seen so far between the
                 // end-entity certificate and the current certificate (RFC 5280 section 4.2.1.9).
@@ -521,6 +550,8 @@ namespace Udap.Common.Certificates
             BcX509Certificate leaf,
             List<BcX509Certificate> intermediates,
             List<BcX509Certificate> anchors,
+            bool allowAiaDownload,
+            List<(string Url, BcX509Certificate Certificate)> aiaFetched,
             CancellationToken cancellationToken)
         {
             var chain = new List<BcX509Certificate> { leaf };
@@ -558,9 +589,9 @@ namespace Udap.Common.Certificates
                 issuer = FindIssuer(current, intermediates);
 
                 // If not found, try AIA chasing
-                if (issuer == null && (_downloadCache != null || _httpClient != null))
+                if (issuer == null && allowAiaDownload && (_downloadCache != null || _httpClient != null))
                 {
-                    issuer = await ChaseAiaAsync(current, aiaDownloads, cancellationToken);
+                    issuer = await ChaseAiaAsync(current, aiaDownloads, aiaFetched, cancellationToken);
 
                     if (issuer != null)
                     {
@@ -656,6 +687,7 @@ namespace Udap.Common.Certificates
         private async Task<BcX509Certificate?> ChaseAiaAsync(
             BcX509Certificate cert,
             AiaDownloadBudget aiaDownloads,
+            List<(string Url, BcX509Certificate Certificate)> aiaFetched,
             CancellationToken cancellationToken)
         {
             var aiaValue = cert.GetExtensionValue(BcX509Extensions.AuthorityInfoAccess);
@@ -707,6 +739,7 @@ namespace Udap.Common.Certificates
                         try
                         {
                             cert.Verify(bcIntermediate.GetPublicKey());
+                            aiaFetched.Add((url, bcIntermediate));
                             return bcIntermediate;
                         }
                         catch
@@ -727,6 +760,45 @@ namespace Udap.Common.Certificates
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Tells the download cache which AIA-fetched intermediates ended up in a chain that reaches a trust anchor,
+        /// with the key of the certificate above each one, which verified it while the chain was built. Only those
+        /// are kept long term; any other download stays short-lived.
+        /// </summary>
+        private async Task ConfirmAiaDownloadsAsync(
+            List<BcX509Certificate> chain,
+            List<(string Url, BcX509Certificate Certificate)> aiaFetched,
+            CancellationToken cancellationToken)
+        {
+            if (_downloadCache == null)
+            {
+                return;
+            }
+
+            foreach (var (url, fetched) in aiaFetched)
+            {
+                var index = chain.IndexOf(fetched);
+                if (index < 0 || index + 1 >= chain.Count)
+                {
+                    continue;
+                }
+
+                try
+                {
+#if NET9_0_OR_GREATER
+                    using var certificate = X509CertificateLoader.LoadCertificate(fetched.GetEncoded());
+#else
+                    using var certificate = new X509Certificate2(fetched.GetEncoded());
+#endif
+                    await _downloadCache.ConfirmIntermediateAsync(url, certificate, chain[index + 1].GetPublicKey(), cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not confirm the cached intermediate certificate from {Url}", url);
+                }
+            }
         }
 
         private async Task<X509Certificate2?> DownloadIntermediateCertificateAsync(
@@ -936,6 +1008,20 @@ namespace Udap.Common.Certificates
                                 ChainProblemStatus.RevocationStatusUnknown,
                                 $"CRL from {url} has expired (NextUpdate: {crl.NextUpdate.Value:O})"));
                             continue;
+                        }
+
+                        // Verified against its issuer in a chain that reaches a trust anchor (revocation is only
+                        // checked for those), and current: the cache may keep it long term.
+                        if (_downloadCache != null && certIndex + 1 < chain.Count)
+                        {
+                            try
+                            {
+                                await _downloadCache.ConfirmCrlAsync(url, crl, chain[certIndex + 1].GetPublicKey(), cancellationToken);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogWarning(ex, "Could not confirm the cached CRL from {Url}", url);
+                            }
                         }
 
                         if (crl.IsRevoked(cert))

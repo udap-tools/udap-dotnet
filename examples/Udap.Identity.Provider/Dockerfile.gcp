@@ -7,6 +7,8 @@ EXPOSE 8080
 EXPOSE 443
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# The deploy tag's version (cloudbuild.yaml passes TAG_NAME); a local build keeps the default.
+ARG TAG_NAME=1.0.0
 WORKDIR /src
 
 COPY ["nuget.config", "."]
@@ -15,10 +17,11 @@ RUN dotnet restore "Udap.Identity.Provider.csproj"
 COPY . . 
 
 ENV GCPDeploy=true
-RUN dotnet build "Udap.Identity.Provider.csproj" -c Release -o /app/build
+RUN dotnet build "Udap.Identity.Provider.csproj" -c Release -o /app/build /p:Version=$TAG_NAME
 
 FROM build AS publish 
-RUN dotnet publish "Udap.Identity.Provider.csproj" -c Release -o /app/publish /p:UseAppHost=false
+ARG TAG_NAME=1.0.0
+RUN dotnet publish "Udap.Identity.Provider.csproj" -c Release -o /app/publish /p:UseAppHost=false /p:Version=$TAG_NAME
 
 FROM base AS final
 WORKDIR /app

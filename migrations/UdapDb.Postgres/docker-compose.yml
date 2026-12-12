@@ -4,7 +4,7 @@ services:
  
   postgresql_database:
     container_name: postgres_dp_container
-    image: postgres:latest
+    image: postgres:18.7
     environment:
       - POSTGRES_USER=admin
       - POSTGRES_PASSWORD=admin1234
@@ -12,7 +12,7 @@ services:
       - "5432:5432"
     restart: "no"
     volumes:
-      - database-data:/var/lib/postgresql/data/
+      - database-data-18:/var/lib/postgresql
      
   pgadmin:
     image: dpage/pgadmin4
@@ -27,5 +27,5 @@ services:
       - pgadmin:/root/.pgadmin
  
 volumes:
-  database-data:
+  database-data-18:
   pgadmin:

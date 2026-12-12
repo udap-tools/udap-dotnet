@@ -347,6 +347,7 @@ app.UseMiddleware<OperationMiddleware>();
 
 
 app.UseMiddleware<RouteLoggingMiddleware>();
+app.MapVersion();
 app.MapReverseProxy();
 
 app.UseCdsServices("fhir/r4");
@@ -367,7 +368,27 @@ async Task<byte[]?> GetFhirMetadata(ResponseTransformContext responseTransformCo
 
     if (!string.IsNullOrEmpty(body))
     {
-        var capStatement = await new FhirJsonParser().ParseAsync<CapabilityStatement>(body);
+        // Recoverable matches the Firely 5 FhirJsonParser: the backend's CapabilityStatement is not
+        // validated (Strict, the Firely 6 default, rejects e.g. a missing required element). If it still
+        // cannot be parsed, return it unchanged instead of failing the request.
+        CapabilityStatement capStatement;
+        try
+        {
+            capStatement = new FhirJsonDeserializer(new DeserializerSettings().UsingMode(DeserializationMode.Recoverable))
+                .Deserialize<CapabilityStatement>(body);
+        }
+        catch (Exception ex)
+        {
+            responseTransformContext.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("FhirMetadata")
+                .LogError(ex, "Could not parse the backend CapabilityStatement; returning it unchanged");
+            return Encoding.UTF8.GetBytes(body);
+        }
+
+        // A Google Cloud FHIR store reports its store name as the CapabilityStatement id (fhirlabs_open),
+        // but a FHIR id allows only A-Z, a-z, 0-9, '-' and '.' (1-64 characters).
+        capStatement.Id = Udap.Proxy.Server.FhirIds.ToFhirId(capStatement.Id);
+
         var securityComponent = new CapabilityStatement.SecurityComponent();
 
         securityComponent.Service.Add(
@@ -386,6 +407,36 @@ async Task<byte[]?> GetFhirMetadata(ResponseTransformContext responseTransformCo
         securityExtension.Extension.Add(new Extension() { Url = "manage", Value = new FhirUri(webApplicationBuilder.Configuration["Jwt:Manage"]) });
         securityComponent.Extension.Add(securityExtension);
         capStatement.Rest.First().Security = securityComponent;
+
+        //
+        // Directory endpoint validation (NDH) expects the server to describe itself: the IGs it implements,
+        // the software and this instance's base URL. The backing FHIR store reports none of these.
+        //
+        var configuredGuides = webApplicationBuilder.Configuration
+            .GetSection("CapabilityStatement:ImplementationGuides").Get<string[]>();
+        capStatement.ImplementationGuide = configuredGuides is { Length: > 0 }
+            ? configuredGuides
+            :
+            [
+                "http://hl7.org/fhir/uv/fast-security/ImplementationGuide/hl7.fhir.uv.fast-security|3.0.0",
+                "http://hl7.org/fhir/us/identity-matching/ImplementationGuide/hl7.fhir.us.identity-matching|2.0.0-ballot"
+            ];
+
+        capStatement.Software = new CapabilityStatement.SoftwareComponent
+        {
+            Name = "Udap.Proxy.Server",
+            Version = typeof(OperationMiddleware).Assembly.GetName().Version?.ToString()
+        };
+
+        var frontUrl = webApplicationBuilder.Configuration["FhirUrlProxy:Front"];
+        if (!string.IsNullOrEmpty(frontUrl))
+        {
+            capStatement.Implementation = new CapabilityStatement.ImplementationComponent
+            {
+                Description = "UDAP-secured FHIR R4 server (Udap.Proxy.Server in front of Google Cloud Healthcare API)",
+                Url = frontUrl.TrimEnd('/')
+            };
+        }
 
         body = new FhirJsonSerializer().SerializeToString(capStatement);
         var bytes = Encoding.UTF8.GetBytes(body);

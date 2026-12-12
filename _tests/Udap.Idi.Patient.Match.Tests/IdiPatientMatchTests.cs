@@ -46,8 +46,8 @@ public class IdiPatientMatchTests
 
         // Load the Parameter resource to be validated
         var json = File.ReadAllText("testdata/idi-match-in-parameters-passport.json");
-        var parser = new FhirJsonParser();
-        var parameterResource = parser.Parse<Parameters>(json);
+        var parser = new FhirJsonDeserializer();
+        var parameterResource = parser.Deserialize<Parameters>(json);
 
         // Validate the resource
         var result = validator.Validate(parameterResource);

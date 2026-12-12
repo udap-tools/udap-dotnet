@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -32,6 +33,7 @@ using Udap.Common.Certificates;
 using Udap.Common.Models;
 using Udap.Model;
 using Udap.Model.Access;
+using Udap.Server.Configuration;
 using Udap.Server.Mappers;
 using Udap.Server.Storage.Stores;
 using Udap.Util.Extensions;
@@ -432,21 +434,21 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
         await _certificateStore.Resolve(Context.RequestAborted);
 
         var communityCertificates = communityParam == null
-            ? _certificateStore.IssuedCertificates.Select(ic => ic.Certificate).ToList()
-            : _certificateStore.IssuedCertificates.Where(ic => ic.Community == communityParam).Select(ic => ic.Certificate).ToList();
+            ? _certificateStore.IssuedCertificates.ToList()
+            : _certificateStore.IssuedCertificates.Where(ic => ic.Community == communityParam).ToList();
 
         // Sign with the certificate this server registered with: the IdP only accepts a client assertion
         // whose certificate carries the issuer (URI SAN) the client registered.
         var registeredCertificate = tieredClient.ClientUriSan == null
             ? null
-            : communityCertificates.FirstOrDefault(c => c.HasUriSubjectAltName(tieredClient.ClientUriSan));
+            : communityCertificates.FirstOrDefault(c => c.Certificate.HasUriSubjectAltName(tieredClient.ClientUriSan));
         var signingCertificate = registeredCertificate ?? communityCertificates.First();
 
-        // Sign request for token
+        // Sign request for token. The x5c header carries the signing certificate followed by its issuing intermediate.
         var tokenRequestBuilder = AccessTokenRequestForAuthorizationCodeBuilder.Create(
             tieredClientId,
             tieredClient.TokenEndpoint,
-            signingCertificate,
+            signingCertificate.GetX5cCertificates(),
 
             resourceHolderRedirectUrl,
             code);
@@ -536,7 +538,11 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
         _udapClient.Untrusted += certificate2 => properties.Parameters["Untrusted"] = certificate2.Subject;
         _udapClient.TokenError += message => properties.Parameters["TokenError"] = message;
         
-        var response = await _udapClient.ValidateResource(idp, communityParam, cancellationToken: Context.RequestAborted);
+        // The upstream IdP's metadata is held to the same SSRAA version this server enforces.
+        var discoveryPolicy = TieredOAuthHelpers.UpstreamIdPDiscoveryPolicy(
+            Context.RequestServices.GetService<ServerSettings>(),
+            Context.RequestServices.GetService<Udap.Client.DiscoveryPolicy>());
+        var response = await _udapClient.ValidateResource(idp, communityParam, discoveryPolicy, Context.RequestAborted);
 
         if (response.IsError)
         {
@@ -599,12 +605,14 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
             var document = await _udapClient.RegisterTieredClient(
                 resourceHolderRedirectUrl,
 
-                communityParam == null 
-                    ? 
-                    new List<X509Certificate2>(){ _certificateStore.IssuedCertificates.First().Certificate } 
+                // Each signing certificate is followed by its issuing intermediate(s); UdapClient places the
+                // intermediate after the signing certificate in the x5c header.
+                communityParam == null
+                    ?
+                    _certificateStore.IssuedCertificates.First().GetX5cCertificates()
                     :
                     _certificateStore.IssuedCertificates.Where(ic => ic.Community == communityParam)
-                        .Select(ic => ic.Certificate),
+                        .SelectMany(ic => ic.GetX5cCertificates()),
 
                 OptionsMonitor.CurrentValue.Scope.ToSpaceSeparatedString(),
                 Context.RequestAborted);

@@ -135,6 +135,7 @@ public static class UdapConstants
         public const string RS384 = "RS384";
         public const string ES256 = "ES256";
         public const string ES384 = "ES384";
+        public const string ES512 = "ES512";
     }
 
     public static class Discovery

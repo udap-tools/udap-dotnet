@@ -192,6 +192,34 @@ services.AddScoped<TrustChainValidator>(sp => new TrustChainValidator(new X509Ch
 services.AddHttpClient<IUdapClient, UdapClient>();
 ```
 
+### TLS 1.3 only
+
+`RequireTls13()` restricts a client to TLS 1.3; servers that can't negotiate it are refused. It is opt-in: without it the operating system's defaults apply.
+
+```csharp
+services.AddUdapClient().RequireTls13();
+```
+
+Call it after any `ConfigurePrimaryHttpMessageHandler(() => ...)` that replaces the primary handler. It works on any `IHttpClientBuilder`, so other clients that carry UDAP traffic (token, registration, FHIR) can use it too.
+
+It sets the protocol version only. The key exchange, including a hybrid post-quantum group such as `X25519MLKEM768`, is chosen by the platform's TLS library, and .NET has no API to require one. On Linux, restrict the groups with an OpenSSL configuration named by `OPENSSL_CONF` (ML-KEM needs OpenSSL 3.5 or later, for example the `aspnet:10.0-alpine` image):
+
+```ini
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+MinProtocol = TLSv1.3
+Groups = X25519MLKEM768
+```
+
+OpenSSL before 3.5 ignores the unknown group and falls back to classical key exchange without an error, so check `System.Security.Cryptography.MLKem.IsSupported` at startup when you depend on it.
+
 ## Udap.Client Dynamic Client Registration with a ICertificateStore implementation
 
 ### Example projects

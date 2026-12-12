@@ -227,7 +227,27 @@ async Task<byte[]?> GetFhirMetadata(ResponseTransformContext responseTransformCo
 
     if (!string.IsNullOrEmpty(body))
     {
-        var capStatement = await new FhirJsonParser().ParseAsync<CapabilityStatement>(body);
+        // Recoverable matches the Firely 5 FhirJsonParser: the backend's CapabilityStatement is not
+        // validated (Strict, the Firely 6 default, rejects e.g. a missing required element). If it still
+        // cannot be parsed, return it unchanged instead of failing the request.
+        CapabilityStatement capStatement;
+        try
+        {
+            capStatement = new FhirJsonDeserializer(new DeserializerSettings().UsingMode(DeserializationMode.Recoverable))
+                .Deserialize<CapabilityStatement>(body);
+        }
+        catch (Exception ex)
+        {
+            responseTransformContext.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("FhirMetadata")
+                .LogError(ex, "Could not parse the backend CapabilityStatement; returning it unchanged");
+            return Encoding.UTF8.GetBytes(body);
+        }
+
+        // A Google Cloud FHIR store reports its store name as the CapabilityStatement id,
+        // but a FHIR id allows only A-Z, a-z, 0-9, '-' and '.' (1-64 characters).
+        capStatement.Id = ToFhirId(capStatement.Id);
+
         var securityComponent = new CapabilityStatement.SecurityComponent();
 
         securityComponent.Service.Add(
@@ -294,4 +314,17 @@ void SetProxyHeaders(RequestTransformContext requestTransformContext)
     requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Scope", spaceSeparatedString);
     requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Issuer", iss.SingleOrDefault()?.Value);
     // context.ProxyRequest.Headers.Add("X-Authorization-Subject", sub.SingleOrDefault().Value);
+}
+
+// A valid FHIR id: characters other than A-Z, a-z, 0-9, '-' and '.' become '-', at most 64 characters.
+static string? ToFhirId(string? id)
+{
+    if (string.IsNullOrEmpty(id))
+    {
+        return id;
+    }
+
+    var valid = new string(id.Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' ? c : '-').ToArray());
+
+    return valid.Length > 64 ? valid[..64] : valid;
 }

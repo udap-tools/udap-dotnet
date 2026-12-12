@@ -57,8 +57,8 @@ public class PayloadSerializerTest
         // hl7-b2b-user
         //
         var userPersonJson = File.ReadAllText("Model/Person-FASTIDUDAPPerson-Example.json");
-        var parser = new FhirJsonParser();
-        var personResource = parser.Parse<Person>(userPersonJson);
+        var parser = new FhirJsonDeserializer();
+        var personResource = parser.Deserialize<Person>(userPersonJson);
         Assert.NotNull(personResource);
         var serializer = new FhirJsonSerializer();
         var userPerson = serializer.SerializeToString(personResource);

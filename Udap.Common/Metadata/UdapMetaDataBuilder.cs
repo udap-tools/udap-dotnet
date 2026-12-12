@@ -180,6 +180,21 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
             udapMetaData.UdapCertificationsRequired = udapMetadataConfig.UdapCertificationsRequired;
         }
 
+        if (udapMetadataConfig.UdapAuthorizationExtensionsSupported != null && udapMetadataConfig.UdapAuthorizationExtensionsSupported.Count != 0)
+        {
+            udapMetaData.UdapAuthorizationExtensionsSupported = udapMetadataConfig.UdapAuthorizationExtensionsSupported;
+        }
+
+        if (udapMetadataConfig.UdapAuthorizationExtensionsRequired != null && udapMetadataConfig.UdapAuthorizationExtensionsRequired.Count != 0)
+        {
+            udapMetaData.UdapAuthorizationExtensionsRequired = udapMetadataConfig.UdapAuthorizationExtensionsRequired;
+        }
+
+        if (udapMetadataConfig.ScopesSupported != null && udapMetadataConfig.ScopesSupported.Count != 0)
+        {
+            udapMetaData.ScopesSupported = udapMetadataConfig.ScopesSupported;
+        }
+
         var certificate = await Load(udapMetadataConfig, baseUrl, token);
 
         if (certificate == null)
@@ -192,6 +207,17 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
         var now = DateTime.UtcNow;
 
         var (iss, sub) = ResolveIssuer(baseUrl, certificate);
+
+        // SSRAA 3.0.0: a FHIR base URL has no trailing slash. The iss is the certificate SAN verbatim, so a SAN
+        // ending in "/" cannot be advertised; fix the certificate rather than trimming the iss.
+        if (options.SsraaVersion.ForbidsBaseUrlTrailingSlash() && iss.EndsWith('/'))
+        {
+            _logger.LogError(
+                "Cannot sign UDAP metadata: the FHIR base URL (signing certificate URI SAN) {Issuer} ends in '/', which SSRAA {SsraaVersion} forbids. " +
+                "Issue a certificate whose SAN has no trailing slash, or set SsraaVersion to V2_0 or V1_1 in the UDAP metadata options",
+                iss, options.SsraaVersion);
+            return null;
+        }
 
         var jwtPayload = new JwtPayLoadExtension(
             new List<Claim>
@@ -208,18 +234,26 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
 
         var builder = SignedSoftwareStatementBuilder<ISoftwareStatementSerializer>.Create(certificate, jwtPayload);
 
-        if (udapMetaData.RegistrationEndpointJwtSigningAlgValuesSupported != null && udapMetaData.RegistrationEndpointJwtSigningAlgValuesSupported.First().IsECDSA())
+        //
+        // RFC 7518 section 3.4 ties the JWS algorithm to the ECDSA curve: ES256 = P-256, ES384 = P-384,
+        // ES512 = P-521.  The signing algorithm lists in the metadata configuration advertise what the
+        // endpoints accept; they must not decide how signed_metadata is signed.  For an ECDSA certificate
+        // the algorithm comes from the certificate's curve, otherwise a P-384 certificate listed as
+        // ["ES256","ES384"] would be signed with SHA-256 but labelled ES256 in the header.
+        //
+        var ecdsaAlgorithm = EcdsaSigningAlgorithm.ForCertificate(certificate);
+
+        if (ecdsaAlgorithm != null)
         {
-            udapMetaData.SignedMetadata = builder.BuildECDSA(udapMetaData.
-                RegistrationEndpointJwtSigningAlgValuesSupported.First());
+            udapMetaData.SignedMetadata = builder.BuildECDSA(ecdsaAlgorithm);
         }
-        else
+        else if (udapMetaData.RegistrationEndpointJwtSigningAlgValuesSupported != null)
         {
-            if (udapMetaData.RegistrationEndpointJwtSigningAlgValuesSupported != null)
-            {
-                udapMetaData.SignedMetadata =
-                    builder.Build(udapMetaData.RegistrationEndpointJwtSigningAlgValuesSupported.First());
-            }
+            var algorithm = udapMetaData.RegistrationEndpointJwtSigningAlgValuesSupported.First();
+
+            udapMetaData.SignedMetadata = algorithm.IsECDSA()
+                ? builder.BuildECDSA(algorithm)
+                : builder.Build(algorithm);
         }
 
         return udapMetaData;

@@ -362,6 +362,23 @@ namespace Udap.Client
 
                 }
 
+                if (_discoveryPolicy.SsraaVersion.HasValue)
+                {
+                    _clientDiscoveryValidator.SsraaVersion = _discoveryPolicy.SsraaVersion.Value;
+                }
+
+                // SSRAA 3.0.0: a FHIR base URL has no trailing slash. Fail before fetching rather than trimming it.
+                var ssraaVersion = _clientDiscoveryValidator.SsraaVersion;
+                var fhirBaseUrl = baseUrl.Contains(UdapConstants.Discovery.DiscoveryEndpoint)
+                    ? baseUrl.Substring(0, baseUrl.IndexOf(UdapConstants.Discovery.DiscoveryEndpoint, StringComparison.Ordinal)).RemoveTrailingSlash()
+                    : baseUrl;
+                if (ssraaVersion.ForbidsBaseUrlTrailingSlash() && fhirBaseUrl.EndsWith('/'))
+                {
+                    var message = $"The FHIR base URL must not end in '/' (SSRAA {ssraaVersion}). baseUrl: {fhirBaseUrl}";
+                    NotifyTokenError(message);
+                    throw new ArgumentException(message, nameof(baseUrl));
+                }
+
                 var disco = await _httpClient.GetUdapDiscoveryDocument(
                     new UdapDiscoveryDocumentRequest()
                     {
@@ -398,6 +415,12 @@ namespace Udap.Client
                     if (!trustChainValid)
                     {
                         throw new UnauthorizedAccessException("Failed Trust Chain Validation");
+                    }
+
+                    if (!_clientDiscoveryValidator.ValidateSigningCertificateOrganizationalUnit(
+                            _discoveryPolicy.GetRequiredSigningCertificateOrganizationalUnits(community)))
+                    {
+                        throw new UnauthorizedAccessException("Failed Signing Certificate Organizational Unit Validation");
                     }
 
                     // Signed metadata takes precedence over the plain JSON (UDAP Security IG 2.3): from here
@@ -513,13 +536,14 @@ namespace Udap.Client
             }
 
             UdapDynamicClientRegistrationDocument? resultDocument;
+            var (signingCertificates, intermediates) = SplitCertificates(x509Certificates);
 
-            foreach (var clientCert in x509Certificates)
+            foreach (var clientCert in signingCertificates)
             {
                 _logger.LogDebug("Using certificate {CertificateSubjectName} [ {CertificateThumbprint} ]", clientCert.SubjectName.Name, clientCert.Thumbprint);
 
                 var builder = UdapDcrBuilderForAuthorizationCode
-                    .Create(clientCert)
+                    .Create(BuildX5cCertificates(clientCert, intermediates))
                     .WithAudience(this.UdapServerMetadata?.RegistrationEndpoint)
                     .WithExpiration(TimeSpan.FromMinutes(5))
                     .WithJwtId()
@@ -615,8 +639,9 @@ namespace Udap.Client
             }
 
             UdapDynamicClientRegistrationDocument? resultDocument;
+            var (signingCertificates, intermediates) = SplitCertificates(x509Certificates);
 
-            foreach (var clientCert in x509Certificates)
+            foreach (var clientCert in signingCertificates)
             {
                 _logger.LogDebug("Using certificate {CertificateSubjectName} [{CertificateThumbprint}]", clientCert.SubjectName.Name, clientCert.Thumbprint);
 
@@ -644,7 +669,7 @@ namespace Udap.Client
 
                 var signedSoftwareStatement =
                     SignedSoftwareStatementBuilder<UdapDynamicClientRegistrationDocument>
-                        .Create(clientCert, document)
+                        .Create(BuildX5cCertificates(clientCert, intermediates), document)
                         .Build();
 
                 var requestBody = new UdapRegisterRequest
@@ -693,6 +718,43 @@ namespace Udap.Client
             };
 
             return resultDocument;
+        }
+
+        /// <summary>
+        /// Picks the certificates the Register methods try as signers, in order, and the CA certificates that can
+        /// supply a signer's issuing intermediate. When the list holds at least one end-entity certificate, the
+        /// end-entity certificates sign and the CA certificates only supply intermediates. A list of CA certificates
+        /// only is tried as before: every certificate in turn, with no intermediates added.
+        /// </summary>
+        private static (List<X509Certificate2> SigningCertificates, List<X509Certificate2> Intermediates)
+            SplitCertificates(List<X509Certificate2> certificates)
+        {
+            var endEntityCertificates = certificates.Where(c => !X5cChain.IsCertificateAuthority(c)).ToList();
+
+            if (endEntityCertificates.Count == 0)
+            {
+                return (certificates, []);
+            }
+
+            return (endEntityCertificates, certificates.Where(X5cChain.IsCertificateAuthority).ToList());
+        }
+
+        /// <summary>
+        /// The x5c certificates for <paramref name="signingCertificate"/>: the certificate followed by the
+        /// intermediate(s) that issued it, taken from the CA certificates the caller passed alongside it.
+        /// </summary>
+        private List<X509Certificate2> BuildX5cCertificates(X509Certificate2 signingCertificate, List<X509Certificate2> intermediates)
+        {
+            var x5c = X5cChain.Build(signingCertificate, intermediates);
+
+            if (x5c.Count == 1)
+            {
+                _logger.LogDebug(
+                    "No issuing intermediate supplied for certificate {CertificateThumbprint}; the x5c header carries only the signing certificate",
+                    signingCertificate.Thumbprint);
+            }
+
+            return x5c;
         }
 
         /// <inheritdoc />

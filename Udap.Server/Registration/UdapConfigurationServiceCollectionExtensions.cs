@@ -89,6 +89,11 @@ public static class UdapConfigurationServiceCollectionExtensions
         builder.Services.AddOptions<TrustChainValidatorOptions>();
         builder.Services.TryAddSingleton<TrustChainValidator>();
 
+        // Applies only to communities with required certifications (ServerSettings.CommunityCertificationsRequired
+        // or an IUdapCertificationProfileValidator that requires its certification), so it is a no-op by default.
+        builder.Services.TryAddEnumerable(
+            ServiceDescriptor.Scoped<ICommunityRegistrationValidator, UdapCertificationsRequiredValidator>());
+
         if (!builder.Services.Any(sd => sd.ServiceType == typeof(UdapCertificateCacheMarker)))
         {
             builder.Services.AddFusionCache(CertificateDownloadCache.CacheName)
@@ -110,12 +115,17 @@ public static class UdapConfigurationServiceCollectionExtensions
                 sp.GetService<IHostEnvironment>(),
                 allowAutoRedirect: false));
 
+        // Refresh, retry and timeout settings for the download cache; configure with
+        // services.Configure<CertificateDownloadCacheOptions>(...).
+        builder.Services.AddOptions<CertificateDownloadCacheOptions>();
+
         // Built from the named client explicitly: a type-activated singleton would be handed the
         // default HttpClient instead, which follows redirects.
         builder.Services.TryAddSingleton<ICertificateDownloadCache>(sp => new CertificateDownloadCache(
             sp.GetRequiredService<IFusionCacheProvider>(),
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(CertificateDownloadCache.HttpClientName),
-            sp.GetRequiredService<ILogger<CertificateDownloadCache>>()));
+            sp.GetRequiredService<ILogger<CertificateDownloadCache>>(),
+            sp.GetRequiredService<IOptions<CertificateDownloadCacheOptions>>().Value));
 
         return builder;
     }

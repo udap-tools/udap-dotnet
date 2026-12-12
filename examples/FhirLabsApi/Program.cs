@@ -8,17 +8,10 @@
 #endregion
 
 using System.Net;
-using System.Text.Json;
 using FhirLabsApi;
-using Hl7.Fhir.DemoFileSystemFhirServer;
-using Hl7.Fhir.NetCoreApi;
-using Hl7.Fhir.WebApi;
+using FhirLabsApi.Fhir;
 using Duende.IdentityModel;
-using Microsoft.AspNetCore.Mvc.Formatters;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 using Serilog;
 using Udap.Common;
 using Udap.Common.Certificates;
@@ -38,65 +31,18 @@ builder.Host.UseSerilog((ctx, lc) => lc
 
 builder.Configuration.AddJsonFile("/secret/fhirlabs_appsettings", true, false);
 
-//
-// TODO: I would rather do the following:
-// builder.Services.Configure<ServerSettings>(builder.Configuration.GetSection("ServerSettings"));
-// Then have ServerSettings be injected into DirectorySystemService and let it check to see if 
-// directory exists and eliminate the Directory static prop.
-// 
-// Maybe a PR to Brian in the future.
-//
 var settings = builder.Configuration.GetOption<ServerSettings>("ServerSettings");
 
-DirectorySystemService<IServiceProvider>.Directory = settings.ServerBaseDirectory;
-if (!Directory.Exists(DirectorySystemService<IServiceProvider>.Directory))
+if (string.IsNullOrEmpty(settings.ServerBaseDirectory))
 {
-
-    if (DirectorySystemService<IServiceProvider>.Directory == null)
-    {
-        Log.Error("ServerSettings.Directory is missing.");
-        throw (new Exception("ServerSettings.Directory is missing."));
-    }
-
-    try
-    {
-        Directory.CreateDirectory(DirectorySystemService<IServiceProvider>.Directory);
-    }
-    catch (Exception ex)
-    {
-        Log.Error(ex, "Unable to create directory {Directory}", DirectorySystemService<IServiceProvider>.Directory);
-    }
+    Log.Error("ServerSettings.ServerBaseDirectory is missing.");
+    throw new Exception("ServerSettings.ServerBaseDirectory is missing.");
 }
 
-//
-// s is unused.  Maybe the TODO above would make this go away.  
-//
-builder.Services.AddSingleton<IFhirSystemServiceR4<IServiceProvider>>(_ =>
-{
-    var systemService = new DirectorySystemService<IServiceProvider>();
-    systemService.InitializeIndexes();
-    return systemService;
-});
-
-builder.Services
-    .UseFhirServerController( /*systemService,*/ options =>
-    {
-        // An example HTML formatter that puts the raw XML on the output
-        options.OutputFormatters.Add(new SimpleHtmlFhirOutputFormatter());
-        // need this to serialize udap metadata because UseFhirServerController clears OutputFormatters
-        options.OutputFormatters.Add(new SystemTextJsonOutputFormatter(JsonSerializerOptions.Default));
-    })
-    .AddNewtonsoftJson(options =>
-    {
-        options.SerializerSettings.ContractResolver = new DefaultContractResolver
-        {
-            NamingStrategy = new SnakeCaseNamingStrategy(),
-
-        };
-        options.SerializerSettings.NullValueHandling = NullValueHandling.Ignore;
-        options.SerializerSettings.Formatting = Formatting.Indented;
-    })
-    ;
+// File-system FHIR store; keeps the brianpos DemoFileSystemFhirServer file layout.
+builder.Services.AddSingleton(new FileSystemFhirStore(settings.ServerBaseDirectory));
+builder.Services.AddRouting(options => options.ConstraintMap[FhirResourceTypeRouteConstraint.Name] = typeof(FhirResourceTypeRouteConstraint));
+builder.Services.AddControllers();
 
 builder.Services.AddAuthentication(OidcConstants.AuthenticationSchemes.AuthorizationHeaderBearer)
 

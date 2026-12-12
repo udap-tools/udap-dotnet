@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Udap.Model;
 using Udap.Model.Registration;
 using Udap.Server.Storage.Stores;
 
@@ -248,16 +249,33 @@ public class UdapDynamicClientRegistrationEndpoint
 
         //
         // result.Document is the UdapDynamicClientRegistrationDocument originally sent as the
-        // software_statement and thus all members must be returned as top-level elements.
+        // software_statement; its registration parameters are returned as top-level elements.
+        // The RFC 7519 section 4.1 claims are not registration parameters and SHOULD NOT be
+        // included, as the response itself is not a JWT (SSRAA section 3.2.3).
         //
         if (result.Document != null)
         {
             foreach (var pair in result.Document)
             {
+                if (JwtOnlyClaims.Contains(pair.Key))
+                {
+                    continue;
+                }
+
                 registrationResponse.Add(pair.Key, pair.Value);
             }
         }
 
         return registrationResponse;
     }
+
+    private static readonly HashSet<string> JwtOnlyClaims =
+    [
+        UdapConstants.RegistrationDocumentValues.Issuer,
+        UdapConstants.RegistrationDocumentValues.Subject,
+        UdapConstants.RegistrationDocumentValues.Audience,
+        UdapConstants.RegistrationDocumentValues.Expiration,
+        UdapConstants.RegistrationDocumentValues.IssuedAt,
+        UdapConstants.RegistrationDocumentValues.JwtId
+    ];
 }

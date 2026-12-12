@@ -22,8 +22,8 @@ public static class UdapCertificateCacheExtensions
 {
     /// <summary>
     /// Register the named FusionCache for UDAP certificate caching with custom options.
-    /// Call this <strong>before</strong> <c>AddUdapServer()</c> to control cache behavior
-    /// (TTL, fail-safe, distributed cache backend, etc.).
+    /// Call this <strong>before</strong> <c>AddUdapServer()</c> to control the cache backend
+    /// (memory size limit, distributed cache, etc.).
     /// <para>
     /// If not called, <c>AddUdapServer()</c> will register a default named cache automatically.
     /// </para>
@@ -36,8 +36,14 @@ public static class UdapCertificateCacheExtensions
     /// services.AddSingleton&lt;ICertificateDownloadCache&gt;(sp => new CertificateDownloadCache(
     ///     sp.GetRequiredService&lt;IFusionCacheProvider&gt;(),
     ///     sp.GetRequiredService&lt;IHttpClientFactory&gt;().CreateClient(CertificateDownloadCache.HttpClientName),
-    ///     sp.GetRequiredService&lt;ILogger&lt;CertificateDownloadCache&gt;&gt;()));
+    ///     sp.GetRequiredService&lt;ILogger&lt;CertificateDownloadCache&gt;&gt;(),
+    ///     new CertificateDownloadCacheOptions { CrlRefreshInterval = TimeSpan.FromMinutes(15) }));
     /// </code>
+    /// </para>
+    /// <para>
+    /// Refresh intervals, retries and timeouts are set by <see cref="CertificateDownloadCacheOptions"/>, not by the
+    /// FusionCache entry options: each download sets its own entry's lifetime from the CRL's NextUpdate or the
+    /// certificate's NotAfter.
     /// </para>
     /// </summary>
     /// <returns>An <see cref="IFusionCacheBuilder"/> for further configuration (e.g., WithDefaultEntryOptions, WithDistributedCache).</returns>

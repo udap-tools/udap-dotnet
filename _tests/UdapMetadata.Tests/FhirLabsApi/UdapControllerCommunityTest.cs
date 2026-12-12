@@ -229,6 +229,39 @@ public class UdapControllerCommunityTest : IClassFixture<ApiForCommunityTestFixt
 
 
     [Fact]
+    public async Task EcdsaCommunitySignedMetadataAlgMatchesCertificateCurveTest()
+    {
+        var client = _fixture.CreateClient();
+        var json = await client.GetStringAsync("fhir/r4/.well-known/udap?community=" + Uri.EscapeDataString("udap://ECDSA/"));
+        var signedMetadata = System.Text.Json.JsonDocument.Parse(json).RootElement.GetProperty("signed_metadata").GetString()!;
+        var parts = signedMetadata.Split('.');
+
+        var header = System.Text.Json.JsonDocument.Parse(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(parts[0])).RootElement;
+        var x5c = header.GetProperty("x5c")[0].GetString()!;
+#if NET9_0_OR_GREATER
+        var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(Convert.FromBase64String(x5c));
+#else
+        var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(Convert.FromBase64String(x5c));
+#endif
+        var expectedAlg = Udap.Model.Statement.EcdsaSigningAlgorithm.ForCertificate(cert);
+
+        Assert.NotNull(expectedAlg);
+        Assert.Equal(expectedAlg, header.GetProperty("alg").GetString());
+
+        var signature = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(parts[2]);
+        var (hash, length) = expectedAlg switch
+        {
+            "ES256" => (System.Security.Cryptography.HashAlgorithmName.SHA256, 64),
+            "ES384" => (System.Security.Cryptography.HashAlgorithmName.SHA384, 96),
+            _ => (System.Security.Cryptography.HashAlgorithmName.SHA512, 132)
+        };
+        Assert.Equal(length, signature.Length);
+
+        using var publicKey = cert.GetECDsaPublicKey()!;
+        Assert.True(publicKey.VerifyData(System.Text.Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), signature, hash));
+    }
+
+    [Fact]
     public async Task InvalidJwtTokentBadIssMatchToSubjectAltNameTest()
     {
         var udapClient = _serviceProvider.GetRequiredService<IUdapClient>();

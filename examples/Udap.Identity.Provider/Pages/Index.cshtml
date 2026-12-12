@@ -1,4 +1,5 @@
 @page
+@using Udap.Identity.Provider
 @model Udap.Identity.Provider.Pages.Home.Index
 @{
     ViewData["Title"] = "Start";
@@ -33,6 +34,8 @@
             <li><a href="~/grants">Apps you've allowed</a></li>
             <li><a href="https://github.com/JoeShook/udap-dotnet">udap-dotnet on GitHub</a></li>
         </ul>
-        <p class="sc-small sc-muted">Duende IdentityServer @Model.Version</p>
+        <p class="sc-small sc-muted">
+            Version @BuildInfo.Version &middot; Udap.Server @BuildInfo.UdapVersion &middot; Duende IdentityServer @BuildInfo.IdentityServerVersion
+        </p>
     </section>
 </div>

@@ -32,7 +32,7 @@ public class OperationMiddleware
                     // Parse the request body as FHIR Parameters
                     var requestBody = await new StreamReader(context.Request.Body).ReadToEndAsync();
                     Console.WriteLine(requestBody);
-                    var parameters = new FhirJsonParser().Parse<Parameters>(requestBody);
+                    var parameters = new FhirJsonDeserializer().Deserialize<Parameters>(requestBody);
 
                     var opContext = new OperationContext
                     {
@@ -45,7 +45,7 @@ public class OperationMiddleware
 
                     // Serialize and return the result
                     context.Response.ContentType = "application/fhir+json";
-                    var json = await new FhirJsonSerializer().SerializeToStringAsync(result);
+                    var json = new FhirJsonSerializer().SerializeToString(result);
                     await context.Response.WriteAsync(json);
                     return;
                 }

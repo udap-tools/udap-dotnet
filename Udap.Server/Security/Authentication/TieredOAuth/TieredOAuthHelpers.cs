@@ -14,6 +14,7 @@ using Duende.IdentityModel.Client;
 using Microsoft.AspNetCore.Authentication;
 using Udap.Client;
 using Udap.Model;
+using Udap.Server.Configuration;
 
 namespace Udap.Server.Security.Authentication.TieredOAuth;
 public static class TieredOAuthHelpers
@@ -133,5 +134,27 @@ public static class TieredOAuthHelpers
         }
 
         return idpUri;
+    }
+
+    /// <summary>
+    /// The discovery policy used when this server validates an upstream IdP's UDAP metadata. It follows the
+    /// server's <see cref="ServerSettings.SsraaVersion"/>, so one setting governs the deployment. When the app
+    /// registered its own <see cref="Udap.Client.DiscoveryPolicy"/>, a copy of it is used so its other rules (for
+    /// example <see cref="Udap.Client.DiscoveryPolicy.RequiredSigningCertificateOrganizationalUnits"/>) still
+    /// apply; the registered instance is never changed. Returns null when no <see cref="ServerSettings"/> is
+    /// registered, leaving the <see cref="IUdapClient"/> policy in place.
+    /// </summary>
+    internal static Udap.Client.DiscoveryPolicy? UpstreamIdPDiscoveryPolicy(
+        ServerSettings? serverSettings,
+        Udap.Client.DiscoveryPolicy? registeredPolicy = null)
+    {
+        if (serverSettings == null)
+        {
+            return null;
+        }
+
+        var policy = registeredPolicy?.Clone() ?? Udap.Client.DiscoveryPolicy.DefaultMetadataServerPolicy();
+        policy.SsraaVersion = serverSettings.SsraaVersion;
+        return policy;
     }
 }

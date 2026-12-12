@@ -41,14 +41,31 @@ updates:
           - "minor"
           - "patch"
     ignore:
-      # Firely.Fhir.Packages >= 5.0 pulls Hl7.Fhir.Base 6.x, which removed
-      # BaseFhirParser/CommonFhirJsonSerializer still used by Udap.Proxy.Server.
-      # Pinned to 4.9.1 until the deferred Hl7.Fhir 6.x migration (see CLAUDE.md).
-      - dependency-name: "Firely.Fhir.Packages"
+      # Hl7.Fhir, Firely.Fhir.Validation.R4B and Firely.Fhir.Packages majors move together
+      # (Validation and Packages pin an Hl7.Fhir major); a major is a coordinated migration,
+      # not a single-package bump.
+      - dependency-name: "Hl7.Fhir.*"
         update-types: ["version-update:semver-major"]
-      # Firely.Fhir.Validation.R4B 3.x belongs to the same Hl7.Fhir 6.x migration;
-      # it stays on 2.7.1 alongside Firely.Fhir.Packages 4.9.1.
-      - dependency-name: "Firely.Fhir.Validation.R4B"
+      - dependency-name: "Firely.Fhir.*"
+        update-types: ["version-update:semver-major"]
+      # A new .NET major (11.x packages, the dotnet-ef 11 tool) is a target framework
+      # decision. Microsoft.Bcl.Cryptography 11 redefines X509CertificateLoader on net9
+      # (CS0433) while the libraries still target net8/net9/net10.
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Bcl.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Security.Cryptography.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
+      # Microsoft.Data.SqlClient 8 needs System.Security.Cryptography.Pkcs >= 10.0.15,
+      # a downgrade conflict (NU1109) with the net8/net9 pins.
+      - dependency-name: "Microsoft.Data.SqlClient"
         update-types: ["version-update:semver-major"]
   
   - package-ecosystem: "dotnet-sdk"

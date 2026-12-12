@@ -322,6 +322,39 @@ public class UdapControllerTests : IClassFixture<ApiTestFixture>
         Assert.DoesNotContain("http://MyUdapCertification2", certSupported);
     }
 
+    /// <summary>
+    /// A community block can override scopes_supported and the authorization extensions.
+    /// The TEFCA community advertises tefca_ias and no user/ scopes; the default community
+    /// keeps the root-level values.
+    /// </summary>
+    [Fact]
+    public async Task TefcaCommunity_ScopesAndExtensions_OverrideRootDefaults()
+    {
+        var httpClient = _fixture.CreateClient();
+
+        var tefca = await httpClient.GetFromJsonAsync<JsonDocument>(
+            "fhir/r4/.well-known/udap?community=urn:oid:2.16.840.1.113883.3.7204.1.5");
+        Assert.NotNull(tefca);
+
+        var tefcaScopes = ReadArray(tefca, "scopes_supported");
+        Assert.Equal(new[] { "openid", "patient/*.read", "system/*.read", "udap" }, tefcaScopes.Order());
+
+        var tefcaExtensions = ReadArray(tefca, "udap_authorization_extensions_supported");
+        Assert.Contains("hl7-b2b", tefcaExtensions);
+        Assert.Contains("tefca_ias", tefcaExtensions);
+
+        Assert.Equal(new[] { "hl7-b2b" }, ReadArray(tefca, "udap_authorization_extensions_required"));
+
+        var root = await httpClient.GetFromJsonAsync<JsonDocument>("fhir/r4/.well-known/udap");
+        Assert.NotNull(root);
+
+        Assert.Contains("user/*.read", ReadArray(root, "scopes_supported"));
+        Assert.DoesNotContain("tefca_ias", ReadArray(root, "udap_authorization_extensions_supported"));
+    }
+
+    private static List<string?> ReadArray(JsonDocument json, string property) =>
+        json.RootElement.GetProperty(property).EnumerateArray().Select(e => e.GetString()).ToList();
+
     [Fact]
     public async Task grant_types_supportedTest()
     {

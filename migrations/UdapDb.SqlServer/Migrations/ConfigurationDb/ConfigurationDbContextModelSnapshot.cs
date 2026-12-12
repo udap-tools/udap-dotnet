@@ -17,7 +17,7 @@ namespace IdentityServerDb.Migrations.ConfigurationDb
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.8")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -417,6 +417,9 @@ namespace IdentityServerDb.Migrations.ConfigurationDb
                     b.Property<string>("LogoUri")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
+
+                    b.Property<int?>("MaxPrivateKeyJwtLifetime")
+                        .HasColumnType("int");
 
                     b.Property<bool>("NonEditable")
                         .HasColumnType("bit");

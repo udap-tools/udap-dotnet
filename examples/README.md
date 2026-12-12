@@ -112,6 +112,14 @@ dotnet user-secrets set PgAdmin:ServersFile "<the servers.json file it mounts>"
 
 The image tags, volumes and pgAdmin servers file must match how the other project declares the containers, or Aspire recreates them with this spec. The data stays on the volumes, but the other project's next start recreates them back. Set `PgAdmin:Enabled` to `false` to skip pgAdmin.
 
+### Postgres major versions
+
+Postgres runs `postgres:18.7`, with its data on the volume `udap-postgres-data-18`. Each major version has its own volume, because a major version cannot read another's data files. When the tag moves to a new major version, the first start copies the data over without anyone's help: it finds the earlier version's volume (`udap-postgres-data` or `udap-postgres-data-<major>`), starts both versions side by side, pipes `pg_dumpall` into `psql`, and then starts the container on the new volume. It takes a minute or two and runs once.
+
+The old volume is left as it was. To roll back, set `Postgres:ImageTag` and `Postgres:DataVolume` back to it; once you no longer need it, remove it with `docker volume rm`. If the copy fails, the AppHost stops with the log and the next start tries again.
+
+When you share another project's Postgres, name your `Postgres:DataVolume` for the major version the same way, and keep `Postgres:ImageTag` at the tag that project uses until it moves too. The AppHost stops, rather than recreate the container, if the volume or the running container is on a different major version than its tag.
+
 ## Certificates
 
 **HTTPS** uses the ASP.NET dev certificate (above). Nothing to generate.
@@ -139,3 +147,23 @@ The SureFhirLabs CA is never replaced once it exists, because deployed servers t
 ## Tiered OAuth
 
 Tiered OAuth works locally. In [UdapEd](https://github.com/JoeShook/UdapEd), enter `https://udap-idp2.dev.localhost:5057` in the **OpenID Connect IdP** field, then sign in as `bob` / `bob` or `alicenewman@example.com` / `alice`. The sign-in page lists the test accounts.
+
+## Deploying to Cloud Run
+
+Three servers deploy to Cloud Run when a deploy tag is pushed. [`deploy-examples.yml`](../.github/workflows/deploy-examples.yml) only deploys: it does what a deploy from a developer machine does, `gcloud builds submit` with the server's `cloudbuild.yaml`, then checks that the server's `/version` reports the tag's version. The tests run in CI when the change reaches develop, not again for the tag.
+
+| Tag | Server | Cloud Run service |
+|:---|:---|:---|
+| `auth-server/v0.9.28.1` | Udap.Auth.Server | udap-auth-server (securedcontrols.net) |
+| `idp/v0.9.28.1` | Udap.Identity.Provider | udap-idenity-provider (idp1.securedcontrols.net) |
+| `proxy-server/v0.9.28.1` | Udap.Proxy.Server | udap-proxy-server (fhirlabs.net) |
+
+```bash
+git tag auth-server/v0.9.28.1
+git push origin auth-server/v0.9.28.1
+```
+
+- Deploy tags never start release.yml, so deploying a server and releasing the NuGet packages stay separate. A server built for Cloud Run restores the `Udap.*` packages from nuget.org, not the projects in this checkout, so release the packages a change needs first.
+- Each deploy waits for approval in the `production` environment.
+- The certificates, keys and other files a server's build needs that are not in git come from a private bucket. After renewing a certificate, upload the server's files again before the next deploy tag: `tools/upload-deploy-files.sh auth-server` (or `idp`, `proxy-server`).
+- One-time Google Cloud setup: [`tools/gcp-github-deploy-setup.sh`](../tools/gcp-github-deploy-setup.sh).

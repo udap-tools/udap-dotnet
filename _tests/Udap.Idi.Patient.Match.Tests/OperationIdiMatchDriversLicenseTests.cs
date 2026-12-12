@@ -27,7 +27,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
     {
         // Load Parameters resource from JSON
         var json = File.ReadAllText("testdata/idi-match-in-parameters-drivers-license.json");
-        var parameters = new FhirJsonParser().Parse<Parameters>(json);
+        var parameters = new FhirJsonDeserializer().Deserialize<Parameters>(json);
 
         // Prepare OperationContext
         var context = new OperationContext
@@ -73,7 +73,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
             catch (Exception)
             {
                 _output.WriteLine("Result (unexpected OperationOutcome):");
-                _output.WriteLine(await new FhirJsonSerializer(new SerializerSettings { Pretty = true }).SerializeToStringAsync(result));
+                _output.WriteLine(new FhirJsonSerializer().SerializeToString(result, pretty: true));
                 throw;
             }
         }
@@ -94,7 +94,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
             catch (Exception)
             {
                 _output.WriteLine("Result (expected OperationOutcome, but got):");
-                _output.WriteLine(await new FhirJsonSerializer(new SerializerSettings { Pretty = true }).SerializeToStringAsync(result));
+                _output.WriteLine(new FhirJsonSerializer().SerializeToString(result, pretty: true));
                 throw;
             }
         }
@@ -129,7 +129,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
             catch (Exception)
             {
                 _output.WriteLine("Result (unexpected OperationOutcome):");
-                _output.WriteLine(await new FhirJsonSerializer(new SerializerSettings { Pretty = true }).SerializeToStringAsync(result));
+                _output.WriteLine(new FhirJsonSerializer().SerializeToString(result, pretty: true));
                 throw;
             }
         }
@@ -150,7 +150,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
             catch (Exception)
             {
                 _output.WriteLine("Result (expected OperationOutcome, but got):");
-                _output.WriteLine(await new FhirJsonSerializer(new SerializerSettings { Pretty = true }).SerializeToStringAsync(result));
+                _output.WriteLine(new FhirJsonSerializer().SerializeToString(result, pretty: true));
                 throw;
             }
         }
@@ -400,7 +400,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
                 Parameter = new List<Parameters.ParameterComponent>()
             },
             false, // expectedSuccess
-            "Instance count is 0, which is not within", // expectedErrorSubstring
+            "Missing required member: 'parameter'", // expectedErrorSubstring
             null  // expectedDiagnostics
         };
 
@@ -758,7 +758,7 @@ public class OperationIdiMatchTests : IClassFixture<OperationIdiMatchFixture>
                 Parameter = new List<Parameters.ParameterComponent>()
             },
             false, // expectedSuccess
-            "Instance count is 0, which is not within", // expectedErrorSubstring
+            "Missing required member: 'parameter'", // expectedErrorSubstring
             null  // expectedDiagnostics
         };
 

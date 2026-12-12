@@ -83,8 +83,8 @@ public class AccessTokenTests
         // hl7-b2b-user
         //
         var userPersonJson = File.ReadAllText("Model/Person-FASTIDUDAPPerson-Example.json");
-        var parser = new FhirJsonParser();
-        var personResource = parser.Parse<Person>(userPersonJson);
+        var parser = new FhirJsonDeserializer();
+        var personResource = parser.Deserialize<Person>(userPersonJson);
         Assert.NotNull(personResource);
         var serializer = new FhirJsonSerializer();
         var userPerson = serializer.SerializeToString(personResource);
@@ -144,7 +144,7 @@ public class AccessTokenTests
         var b2BUserResult =
             extensions[UdapConstants.UdapAuthorizationExtensions.Hl7B2BUSER] as HL7B2BUserAuthorizationExtension;
         Assert.NotNull(b2BUserResult!.UserPerson);
-        var roundtrippedPerson = new FhirJsonParser().Parse<Person>(b2BUserResult.UserPerson!.Value.GetRawText());
+        var roundtrippedPerson = new FhirJsonDeserializer().Deserialize<Person>(b2BUserResult.UserPerson!.Value.GetRawText());
         Assert.Equal(userPerson, new FhirJsonSerializer().SerializeToString(roundtrippedPerson));
 
 

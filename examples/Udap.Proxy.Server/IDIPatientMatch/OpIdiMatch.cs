@@ -92,7 +92,7 @@ public class OpIdiMatch : IFhirOperation
             response.EnsureSuccessStatusCode();
 
             var json = await response.Content.ReadAsStringAsync(cancellationToken);
-            var bundle = new FhirJsonParser().Parse<Bundle>(json);
+            var bundle = new FhirJsonDeserializer(new DeserializerSettings().UsingMode(DeserializationMode.Recoverable)).Deserialize<Bundle>(json);
 
             // Score candidates
             foreach (var entry in bundle.Entry)

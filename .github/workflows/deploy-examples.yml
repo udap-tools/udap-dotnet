@@ -1,0 +1,224 @@
+# Deploys one example server to its Cloud Run service when a deploy tag is pushed:
+#
+#   auth-server/v0.9.28.1   examples/Udap.Auth.Server        → udap-auth-server       (securedcontrols.net)
+#   idp/v0.9.28.1           examples/Udap.Identity.Provider  → udap-idenity-provider  (idp1.securedcontrols.net)
+#   proxy-server/v0.9.28.1  examples/Udap.Proxy.Server       → udap-proxy-server       (fhirlabs.net)
+#
+#   git tag auth-server/v0.9.28.1 && git push origin auth-server/v0.9.28.1
+#
+# These tags never start with "v", so they never start release.yml: deploying a server and releasing the
+# NuGet packages are separate. A server built for Cloud Run (GCPDeploy=true) restores the Udap.* packages from
+# nuget.org rather than the projects in this checkout, so release the packages a change needs before deploying it.
+#
+# A tag only deploys: the tests ran in CI (dotnet.yml) when the commit reached develop. The deploy job does what
+# a deploy from a developer machine does: it puts the server's untracked files (certificates and keys, which are
+# never in git) in place from a private bucket and runs `gcloud builds submit` with the server's cloudbuild.yaml,
+# so the image, its .gcloudignore and the service's settings are exactly those of a manual deploy. The smoke job
+# checks the live service afterwards.
+#
+# One-time setup: tools/gcp-github-deploy-setup.sh (Workload Identity Federation, no stored keys) and
+# tools/upload-deploy-files.sh <server> for each server. Repository variables: GCP_WIF_PROVIDER, GCP_DEPLOY_SA.
+
+name: Deploy an example server
+
+on:
+  push:
+    tags:
+    - "auth-server/v[0-9]+.[0-9]+.[0-9]+"
+    - "auth-server/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
+    - "idp/v[0-9]+.[0-9]+.[0-9]+"
+    - "idp/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
+    - "proxy-server/v[0-9]+.[0-9]+.[0-9]+"
+    - "proxy-server/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      server:
+        description: "Server to deploy"
+        type: choice
+        options: [ auth-server, idp, proxy-server ]
+      version:
+        description: "Version to tag the image with, e.g. 0.9.28.1"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  GCP_PROJECT: udap-idp
+  GCP_REGION: us-west1
+  DEPLOY_FILES_BUCKET: gs://udap-idp-deploy-files
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.server.outputs.server }}
+      version: ${{ steps.server.outputs.version }}
+      directory: ${{ steps.server.outputs.directory }}
+      service: ${{ steps.server.outputs.service }}
+      smoke_url: ${{ steps.server.outputs.smoke_url }}
+    steps:
+    - name: Work out the server and version
+      id: server
+      env:
+        INPUT_SERVER: ${{ inputs.server }}
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          server="$INPUT_SERVER"; ver="$INPUT_VERSION"
+        else
+          server="${GITHUB_REF_NAME%%/*}"; ver="${GITHUB_REF_NAME#*/}"
+        fi
+        ver="${ver#v}"
+        if ! echo "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+          echo "::error::'$ver' is not a version like 0.9.28 or 0.9.28.1"
+          exit 1
+        fi
+
+        # smoke_url: a public page the new revision must answer with JSON.
+        case "$server" in
+          auth-server)
+            directory=examples/Udap.Auth.Server; service=udap-auth-server
+            smoke_url=https://securedcontrols.net/.well-known/openid-configuration ;;
+          idp)
+            directory=examples/Udap.Identity.Provider; service=udap-idenity-provider
+            smoke_url=https://idp1.securedcontrols.net/.well-known/openid-configuration ;;
+          proxy-server)
+            directory=examples/Udap.Proxy.Server; service=udap-proxy-server
+            smoke_url=https://fhirlabs.net/fhir/r4/.well-known/udap ;;
+          *)
+            echo "::error::'$server' is not a server this workflow deploys"
+            exit 1 ;;
+        esac
+
+        {
+          echo "server=$server"; echo "version=$ver"
+          echo "directory=$directory"; echo "service=$service"; echo "smoke_url=$smoke_url"
+        } >> "$GITHUB_OUTPUT"
+        echo "Deploying $server ($directory → $service) version $ver"
+
+  # ---------------------------------------------------------------------------
+  # Build and deploy with the server's cloudbuild.yaml, exactly as from a developer machine.
+  # ---------------------------------------------------------------------------
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The WIF provider only trusts tokens from this environment. Add required reviewers to it
+    # (Settings > Environments > production) to approve each deploy before it starts.
+    environment: production
+    # One deploy per server at a time; a second one waits instead of cancelling the first.
+    concurrency:
+      group: deploy-${{ needs.prepare.outputs.service }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      previous: ${{ steps.previous.outputs.revision }}
+    env:
+      DIRECTORY: ${{ needs.prepare.outputs.directory }}
+      SERVER: ${{ needs.prepare.outputs.server }}
+      SERVICE: ${{ needs.prepare.outputs.service }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+        service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+    - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+    # Certificates, keys and other files the build needs that are not in git. Only names are listed, never contents.
+    - name: Put the untracked files in place
+      run: |
+        gcloud storage rsync --recursive "$DEPLOY_FILES_BUCKET/$SERVER" "$DIRECTORY" --project "$GCP_PROJECT"
+        echo "Files from $DEPLOY_FILES_BUCKET/$SERVER:"
+        gcloud storage ls --recursive "$DEPLOY_FILES_BUCKET/$SERVER/**" --project "$GCP_PROJECT" | sed "s#^$DEPLOY_FILES_BUCKET/$SERVER/#  #"
+
+    - name: Note the revision serving now
+      id: previous
+      run: |
+        rev=$(gcloud run services describe "$SERVICE" --region "$GCP_REGION" --project "$GCP_PROJECT" \
+          --format='value(status.traffic[0].revisionName)')
+        echo "revision=$rev" >> "$GITHUB_OUTPUT"
+        echo "Serving before this deploy: $rev"
+        # A service whose traffic is pinned to a revision (after a rollback, say) gives a new revision no traffic:
+        # the deploy would succeed and change nothing. Stop before building instead.
+        latest=$(gcloud run services describe "$SERVICE" --region "$GCP_REGION" --project "$GCP_PROJECT" \
+          --format='value(spec.traffic[].latestRevision)')
+        if [ "$latest" != "True" ]; then
+          echo "::error::$SERVICE sends its traffic to fixed revisions ($rev), not to the latest one, so a new revision would get no traffic. Once the latest revision is the one to serve, run: gcloud run services update-traffic $SERVICE --region $GCP_REGION --project $GCP_PROJECT --to-latest. Then run this workflow again."
+          exit 1
+        fi
+
+    - name: Build and deploy (cloudbuild.yaml)
+      working-directory: ${{ needs.prepare.outputs.directory }}
+      run: |
+        gcloud builds submit --project "$GCP_PROJECT" --config cloudbuild.yaml \
+          --substitutions "TAG_NAME=$VERSION" .
+
+    - name: Remove the untracked files
+      if: always()
+      run: git clean -fdx -- "$DIRECTORY"
+
+    - name: Summary
+      env:
+        PREVIOUS: ${{ steps.previous.outputs.revision }}
+      run: |
+        {
+          echo "Deployed **$VERSION** of $SERVER to $SERVICE."
+          echo ""
+          echo "Roll back to the previous revision:"
+          echo '```'
+          echo "gcloud run services update-traffic $SERVICE --region $GCP_REGION --project $GCP_PROJECT --to-revisions=$PREVIOUS=100"
+          echo '```'
+          echo "That pins the traffic to $PREVIOUS. Before the next deploy, send it to the latest revision again:"
+          echo '```'
+          echo "gcloud run services update-traffic $SERVICE --region $GCP_REGION --project $GCP_PROJECT --to-latest"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # The live service answers with JSON, and GET /version reports the deployed
+  # version (so the new revision is the one serving). A failure turns the run red
+  # and prints the rollback command; it does not roll back on its own.
+  # ---------------------------------------------------------------------------
+  smoke:
+    needs: [ prepare, deploy ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Check the live service
+      env:
+        SMOKE_URL: ${{ needs.prepare.outputs.smoke_url }}
+        SERVICE: ${{ needs.prepare.outputs.service }}
+        VERSION: ${{ needs.prepare.outputs.version }}
+        PREVIOUS: ${{ needs.deploy.outputs.previous }}
+      run: |
+        version_url="$(echo "$SMOKE_URL" | grep -oE '^https://[^/]+')/version"
+        rollback="Roll back with: gcloud run services update-traffic $SERVICE --region $GCP_REGION --project $GCP_PROJECT --to-revisions=$PREVIOUS=100"
+        # A new revision may start cold; give it a couple of minutes.
+        for i in $(seq 1 24); do
+          if curl -fsS --max-time 20 "$SMOKE_URL" | jq -e . >/dev/null 2>&1; then
+            serving=$(curl -fsS --max-time 20 "$version_url" | jq -r '.version // empty' 2>/dev/null)
+            if [ "$serving" = "$VERSION" ]; then
+              echo "$SMOKE_URL answers with JSON, and $version_url reports $VERSION."
+              curl -fsS --max-time 20 "$version_url" | jq . | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Serving version '${serving:-unknown}', waiting for $VERSION..."
+          fi
+          sleep 5
+        done
+        msg="$SERVICE is not serving $VERSION ($SMOKE_URL, $version_url). $rollback"
+        echo "::error::$msg"
+        echo "### :x: $msg" >> "$GITHUB_STEP_SUMMARY"
+        exit 1

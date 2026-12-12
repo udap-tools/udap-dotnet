@@ -399,8 +399,8 @@ public class UdapDynamicClientRegistrationDocumentTest
     public void TestHl7B2BUserExtensionSerialization()
     {
         var userPersonJson = File.ReadAllText("Model/Person-FASTIDUDAPPerson-Example.json");
-        var parser = new FhirJsonParser();
-        var personResource = parser.Parse<Person>(userPersonJson);
+        var parser = new FhirJsonDeserializer();
+        var personResource = parser.Deserialize<Person>(userPersonJson);
         Assert.NotNull(personResource);
         var serializer = new FhirJsonSerializer();
         var userPerson = serializer.SerializeToString(personResource);
@@ -447,7 +447,7 @@ public class UdapDynamicClientRegistrationDocumentTest
     public void TestTefcaIasExtensionSerialization()
     {
         var relatedPersonJson = File.ReadAllText("Model/RelatedPersonExample.json");
-        var relatedPersonResource = new FhirJsonParser().Parse<RelatedPerson>(relatedPersonJson);
+        var relatedPersonResource = new FhirJsonDeserializer().Deserialize<RelatedPerson>(relatedPersonJson);
         Assert.NotNull(relatedPersonResource);
         var relatedPerson = new FhirJsonSerializer().SerializeToString(relatedPersonResource);
         Assert.False(string.IsNullOrEmpty(relatedPerson));
@@ -459,7 +459,7 @@ public class UdapDynamicClientRegistrationDocumentTest
         }
 
         var patientJson = File.ReadAllText("Model/PatientExample.json");
-        var patientResource = new FhirJsonParser().Parse<Patient>(patientJson);
+        var patientResource = new FhirJsonDeserializer().Deserialize<Patient>(patientJson);
         Assert.NotNull(relatedPersonResource);
         var patient = new FhirJsonSerializer().SerializeToString(patientResource);
         Assert.False(string.IsNullOrEmpty(patient));
@@ -511,8 +511,8 @@ public class UdapDynamicClientRegistrationDocumentTest
             .Replace("\n", "").Replace("\r", "").Replace(": ", ":").Replace(",  ", ","),
             tefcaIas.IdToken?.GetRawText(), StringComparer.OrdinalIgnoreCase);
 
-        var relatedPersonResourceResult = new FhirJsonParser().Parse<RelatedPerson>(tefcaIas.UserInformation?.GetRawText());
-        var patientResourceResult = new FhirJsonParser().Parse<Patient>(tefcaIas.PatientInformation?.GetRawText());
+        var relatedPersonResourceResult = new FhirJsonDeserializer().Deserialize<RelatedPerson>(tefcaIas.UserInformation?.GetRawText());
+        var patientResourceResult = new FhirJsonDeserializer().Deserialize<Patient>(tefcaIas.PatientInformation?.GetRawText());
 
 
         Assert.Equal(JsonSerializer.Serialize(relatedPersonResource), JsonSerializer.Serialize(relatedPersonResourceResult));
@@ -681,8 +681,8 @@ public class UdapDynamicClientRegistrationDocumentTest
         };
 
         var userPersonJson = File.ReadAllText("Model/Person-FASTIDUDAPPerson-Example.json");
-        var parser = new FhirJsonParser();
-        var personResource = parser.Parse<Person>(userPersonJson);
+        var parser = new FhirJsonDeserializer();
+        var personResource = parser.Deserialize<Person>(userPersonJson);
         Assert.NotNull(personResource);
         var serializer = new FhirJsonSerializer();
         var userPerson = serializer.SerializeToString(personResource);

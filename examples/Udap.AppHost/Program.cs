@@ -25,11 +25,14 @@ var pgAdminConfig = builder.Configuration.GetSection("PgAdmin");
 
 // The password parameter is generated on first run and saved to this AppHost's user secrets
 // (Parameters:postgres-password). To share an existing container, set it to that container's password.
+// The volume is named for the major version; after a major version change, the first start copies the data over
+// from the earlier version's volume (PostgresMajorUpgrade.cs).
 var postgres = builder.AddPostgres("postgres")
-    .WithImageTag(postgresConfig["ImageTag"] ?? "17.6")
+    .WithImageTag(postgresConfig["ImageTag"] ?? "18.7")
     .WithContainerName(postgresConfig["ContainerName"] ?? "udap-postgres")
-    .WithDataVolume(postgresConfig["DataVolume"] ?? "udap-postgres-data")
-    .WithLifetime(ContainerLifetime.Persistent);
+    .WithDataVolume(postgresConfig["DataVolume"] ?? "udap-postgres-data-18")
+    .WithLifetime(ContainerLifetime.Persistent)
+    .WithMajorVersionUpgrade();
 
 if (pgAdminConfig.GetValue("Enabled", true))
 {

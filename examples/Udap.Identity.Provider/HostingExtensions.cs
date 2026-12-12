@@ -239,7 +239,8 @@ internal static class HostingExtensions
         // uncomment if you want to add a UI
         app.UseAuthorization();
         app.MapRazorPages().RequireAuthorization();
-        
+        app.MapVersion();
+
         return app;
     }
 }

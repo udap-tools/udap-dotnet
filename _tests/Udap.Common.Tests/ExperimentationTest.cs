@@ -55,7 +55,7 @@ public class ExperimentationTest
 
         fhirClient.Settings.PreferredFormat = ResourceFormat.Json;
         var codeSystem = await fhirClient.ReadAsync<Hl7.Fhir.Model.CodeSystem>("https://tx.fhir.org/r4/CodeSystem/v2-0203");
-        await new FhirJsonSerializer().SerializeToStringAsync(codeSystem!);
+        new FhirJsonSerializer().SerializeToString(codeSystem!);
     }
 
     [Fact(Skip = "Experimenting")]
@@ -171,19 +171,19 @@ public class ExperimentationTest
     public async Task TestParametersResource()
     {
         var parametersJson = "{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"UdapEdPatientMatch\",\"resource\":{\"resourceType\":\"Patient\",\"birthDate\":\"1970-05-01\"}}]}";
-        var parametersResource = await new FhirJsonParser().ParseAsync<Parameters>(parametersJson);
+        var parametersResource = new FhirJsonDeserializer().Deserialize<Parameters>(parametersJson);
 
         _testOutputHelper.WriteLine(new FhirJsonSerializer().SerializeToString(parametersResource.Parameter.Single(n => n.Name == "UdapEdPatientMatch").Resource));
 
         var patient = parametersResource.Parameter.Single(n => n.Name == "UdapEdPatientMatch").Resource as Patient;
         Assert.Equal("1970-05-01", patient!.BirthDate);
 
-        var patientJson = await new FhirJsonSerializer().SerializeToStringAsync(parametersResource.Parameter
+        var patientJson = new FhirJsonSerializer().SerializeToString(parametersResource.Parameter
             .Single(n => n.Name == "UdapEdPatientMatch").Resource);
-        patient = await new FhirJsonParser().ParseAsync<Patient>(patientJson);
+        patient = new FhirJsonDeserializer().Deserialize<Patient>(patientJson);
         Assert.Equal("1970-05-01", patient.BirthDate);
 
-        _testOutputHelper.WriteLine(await new FhirJsonSerializer(new SerializerSettings { Pretty = true }).SerializeToStringAsync(parametersResource));
+        _testOutputHelper.WriteLine(new FhirJsonSerializer().SerializeToString(parametersResource, pretty: true));
     }
 
 

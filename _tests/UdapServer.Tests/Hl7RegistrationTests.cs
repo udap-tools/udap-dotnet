@@ -250,7 +250,11 @@ public class Hl7RegistrationTests : IClassFixture<Hl7ApiTestFixture>
         //
         Assert.Equal(signedSoftwareStatement, responseUdapDocument.SoftwareStatement);
         Assert.Equal(document.ClientName, responseUdapDocument.ClientName);
-        Assert.Equal(document.Issuer, responseUdapDocument.Issuer);
+        // SSRAA 3.2.3: the RFC 7519 section 4.1 claims SHOULD NOT be echoed in the response.
+        foreach (var claim in new[] { "iss", "sub", "aud", "exp", "iat", "jti" })
+        {
+            Assert.False(responseUdapDocument.ContainsKey(claim), $"{claim} is echoed in the registration response");
+        }
 
         Assert.Equal(document["Extra"].ToString(), ((JsonElement)responseUdapDocument["Extra"]).GetString());
 
@@ -356,7 +360,11 @@ public class Hl7RegistrationTests : IClassFixture<Hl7ApiTestFixture>
         //
         Assert.Equal(signedSoftwareStatement, responseUdapDocument.SoftwareStatement);
         Assert.Equal(document.ClientName, responseUdapDocument.ClientName);
-        Assert.Equal(document.Issuer, responseUdapDocument.Issuer);
+        // SSRAA 3.2.3: the RFC 7519 section 4.1 claims SHOULD NOT be echoed in the response.
+        foreach (var claim in new[] { "iss", "sub", "aud", "exp", "iat", "jti" })
+        {
+            Assert.False(responseUdapDocument.ContainsKey(claim), $"{claim} is echoed in the registration response");
+        }
 
         Assert.Equal(document["Extra"].ToString(), ((JsonElement)responseUdapDocument["Extra"]).GetString());
 

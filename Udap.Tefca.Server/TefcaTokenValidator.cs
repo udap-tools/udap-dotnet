@@ -7,6 +7,7 @@
 // */
 #endregion
 
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
@@ -14,6 +15,7 @@ using Udap.Model;
 using Udap.Model.UdapAuthenticationExtensions;
 using Udap.Server.Validation;
 using Udap.Tefca.Model;
+using Udap.Util.Extensions;
 
 namespace Udap.Tefca.Server;
 
@@ -34,6 +36,12 @@ namespace Udap.Tefca.Server;
 /// 7. Optionally (see <see cref="TefcaValidationOptions.EnforceTreatmentOrganizationIdentifiers"/>),
 ///    Treatment token requests must carry the NPI/TIN in <c>organization_name</c> and an
 ///    <c>organization_id</c> per the Treatment XP Implementation SOP v2.0 Section 6.2.
+/// 8. Optionally (see <see cref="TefcaValidationOptions.RequiredCertificateOrganizationalUnits"/>),
+///    the client assertion's <c>x5c[0]</c> must carry one of the community's configured subject
+///    organizational units (for example <c>RCE-FHIR</c>); otherwise the request fails with <c>invalid_client</c>.
+/// 9. Unless <see cref="TefcaValidationOptions.RejectUserScopes"/> is turned off, token
+///    requests carrying <c>user/</c> scopes are rejected with <c>invalid_scope</c>;
+///    TEFCA's B2B and IAS flows carry no user-level authorization.
 ///
 /// <a href="https://rce.sequoiaproject.org/wp-content/uploads/2026/02/SOP-Facilitated-FHIR-Implementation-2.0-Draft-508.pdf#page=15">
 /// SOP v2.0 — Table 2 and IAS Queries</a>
@@ -101,6 +109,43 @@ public class TefcaTokenValidator : ICommunityTokenValidator
     public Task<AuthorizationExtensionValidationResult> ValidateAsync(
         UdapAuthorizationExtensionValidationContext context)
     {
+        var requiredOrganizationalUnits = _options.GetRequiredOrganizationalUnits(context.CommunityName);
+
+        if (requiredOrganizationalUnits != null)
+        {
+            X509Certificate2? clientCertificate;
+            try
+            {
+                clientCertificate = context.ClientAssertionToken.GetPublicCertificate();
+            }
+            catch (Exception)
+            {
+                clientCertificate = null;
+            }
+
+            if (clientCertificate == null
+                || !clientCertificate.HasSubjectOrganizationalUnit(requiredOrganizationalUnits))
+            {
+                return Task.FromResult(AuthorizationExtensionValidationResult.Failure(
+                    "invalid_client",
+                    $"TEFCA client assertion certificate subject must include an organizational unit (OU) of: {string.Join(", ", requiredOrganizationalUnits)}"));
+            }
+        }
+
+        // TEFCA's B2B and IAS flows carry no user-level authorization, so every user/ scope is
+        // refused with invalid_scope rather than silently corrected.
+        if (_options.RejectUserScopes)
+        {
+            var userScopes = TefcaScopeRules.FindUserScopes(context.RequestedScopes);
+
+            if (userScopes.Count > 0)
+            {
+                return Task.FromResult(AuthorizationExtensionValidationResult.Failure(
+                    "invalid_scope",
+                    TefcaScopeRules.Describe(userScopes)));
+            }
+        }
+
         if (string.IsNullOrEmpty(context.SanUri))
         {
             return Task.FromResult(AuthorizationExtensionValidationResult.Failure(
@@ -108,15 +153,18 @@ public class TefcaTokenValidator : ICommunityTokenValidator
                 "TEFCA client has no registered SAN URI"));
         }
 
-        var hashIndex = context.SanUri.LastIndexOf('#');
-        if (hashIndex < 0 || hashIndex == context.SanUri.Length - 1)
+        // Same reader as TefcaRegistrationValidator so both agree on the client's exchange purpose.
+        var exchangePurpose = ExchangePurposeSanReader.Read(context.SanUri, _options);
+        if (!exchangePurpose.IsValid)
         {
             return Task.FromResult(AuthorizationExtensionValidationResult.Failure(
                 "invalid_grant",
-                "TEFCA client's registered SAN URI does not contain an exchange purpose"));
+                exchangePurpose.Status == ExchangePurposeReadStatus.Missing
+                    ? "TEFCA client's registered SAN URI does not contain an exchange purpose"
+                    : $"TEFCA client's registered {exchangePurpose.ErrorDescription}"));
         }
 
-        var registeredXp = context.SanUri.Substring(hashIndex + 1);
+        var registeredXp = exchangePurpose.Code!;
 
         // IAS + client_credentials requires tefca_ias AEO (SOP v2.0 Section 6.11, IAS Queries #3)
         if (string.Equals(registeredXp, TefcaConstants.ExchangePurposeCodes.IndividualAccessServices, StringComparison.Ordinal)

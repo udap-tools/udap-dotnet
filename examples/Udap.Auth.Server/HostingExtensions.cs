@@ -123,10 +123,17 @@ internal static class HostingExtensions
             options.Communities.Add("udap://fhirlabs.net");
         });
 
+        // TEFCA communities get the SSRAA protocol rules (PKCE S256, state, https redirect URIs, exact URI
+        // comparison) from ServerSettings.SsraaVersion (V3_0 by default), which applies to every community. The TEFCA communities
+        // are deliberately not listed in AddUdapSsraaValidation above: the first registered validator
+        // that applies to a community supplies its purpose_of_use rules, and the HL7 v3 codes would
+        // reject the TEFCA Exchange Purpose codes.
         builder.Services.AddUdapTefcaExtensions();
         builder.Services.AddUdapTefcaValidation(options =>
         {
             options.Communities.Add("tefca://test-community");
+            options.Communities.Add("urn:oid:2.16.840.1.113883.3.7204.1.5");
+            options.RequireBasicAppCertification = true;
         });
 
         builder.Services.Configure<UdapFileCertStoreManifest>(builder.Configuration.GetSection(Constants.UdapFileCertStoreManifestSectionName));
@@ -335,7 +342,8 @@ internal static class HostingExtensions
         // uncomment if you want to add a UI
         app.UseAuthorization();
         app.MapRazorPages().RequireAuthorization();
-        
+        app.MapVersion();
+
         return app;
     }
 }

@@ -2086,6 +2086,102 @@ public class TrustChainValidatorTests
     }
 
     [Fact]
+    public async Task TrustedChain_Confirms_Cached_Intermediate_And_Crl()
+    {
+        const string aiaUrl = "https://example.com/confirm-issuer.cer";
+        const string crlUrl = "https://example.com/confirm-leaf.crl";
+        var (_, bcRootCert, intKeyPair, bcIntCert, bcLeafCert) = CreateThreeLevelPkiWithAiaAndCrl(aiaUrl, crlUrl);
+        var crl = CreateIntermediateCrl(intKeyPair);
+
+        var handler = new MockHttpHandler();
+        handler.SetResponse(aiaUrl, bcIntCert.GetEncoded());
+        handler.SetResponse(crlUrl, crl.GetEncoded());
+
+        var (validator, cache) = CreateValidatorWithDownloadCache(handler);
+
+        var result = await validator.IsTrustedCertificateAsync(
+            "test_client", ToDotNet(bcLeafCert), intermediateCertificates: null, new X509Certificate2Collection(ToDotNet(bcRootCert)));
+
+        Assert.True(result);
+
+        var intermediate = await cache.TryGetAsync<CachedDownload>($"intermediate:{aiaUrl}");
+        Assert.True(intermediate.HasValue);
+        Assert.True(intermediate.Value.Confirmed);
+
+        var cachedCrl = await cache.TryGetAsync<CachedDownload>($"crl:{crlUrl}");
+        Assert.True(cachedCrl.HasValue);
+        Assert.True(cachedCrl.Value.Confirmed);
+    }
+
+    [Fact]
+    public async Task UntrustedChain_Leaves_Cached_Intermediate_Unconfirmed()
+    {
+        // The leaf names an AIA URL, but its chain does not reach the configured anchor: whatever that URL served
+        // stays short-lived (f007).
+        const string aiaUrl = "https://example.com/untrusted-issuer.cer";
+        const string crlUrl = "https://example.com/untrusted-leaf.crl";
+        var (_, _, intKeyPair, bcIntCert, bcLeafCert) = CreateThreeLevelPkiWithAiaAndCrl(aiaUrl, crlUrl);
+        var (_, otherRoot) = CreateCaKeyPairAndRoot();
+
+        var handler = new MockHttpHandler();
+        handler.SetResponse(aiaUrl, bcIntCert.GetEncoded());
+        handler.SetResponse(crlUrl, CreateIntermediateCrl(intKeyPair).GetEncoded());
+
+        var (validator, cache) = CreateValidatorWithDownloadCache(handler);
+
+        var result = await validator.IsTrustedCertificateAsync(
+            "test_client", ToDotNet(bcLeafCert), intermediateCertificates: null, new X509Certificate2Collection(ToDotNet(otherRoot)));
+
+        Assert.False(result);
+        Assert.Equal(1, handler.CallCount(aiaUrl));
+
+        var intermediate = await cache.TryGetAsync<CachedDownload>($"intermediate:{aiaUrl}");
+        Assert.True(intermediate.HasValue);
+        Assert.False(intermediate.Value.Confirmed);
+
+        // Revocation is not checked for an untrusted chain, so its CRL is never fetched.
+        Assert.Equal(0, handler.CallCount(crlUrl));
+    }
+
+    private (TrustChainValidator validator, IFusionCache cache) CreateValidatorWithDownloadCache(MockHttpHandler handler)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddXUnit(_testOutputHelper));
+        services.AddFusionCache(CertificateDownloadCache.CacheName);
+        var sp = services.BuildServiceProvider();
+
+        var cacheProvider = sp.GetRequiredService<IFusionCacheProvider>();
+        var downloadCache = new CertificateDownloadCache(
+            cacheProvider, new HttpClient(handler), sp.GetRequiredService<ILogger<CertificateDownloadCache>>());
+
+        var validator = new TrustChainValidator(
+            TrustChainValidator.DefaultProblemFlags,
+            true,
+            sp.GetRequiredService<ILogger<TrustChainValidator>>(),
+            downloadCache: downloadCache);
+
+        return (validator, cacheProvider.GetCache(CertificateDownloadCache.CacheName));
+    }
+
+    private static X509Crl CreateIntermediateCrl(Org.BouncyCastle.Crypto.AsymmetricCipherKeyPair intKeyPair)
+    {
+        var crlGenerator = new X509V2CrlGenerator();
+        crlGenerator.SetIssuerDN(new X509Name("CN=Test Intermediate"));
+        crlGenerator.SetThisUpdate(DateTime.UtcNow.AddMinutes(-1));
+        crlGenerator.SetNextUpdate(DateTime.UtcNow.AddHours(24));
+        return crlGenerator.Generate(new Asn1SignatureFactory("SHA256WithRSA", intKeyPair.Private));
+    }
+
+    private static X509Certificate2 ToDotNet(Org.BouncyCastle.X509.X509Certificate cert)
+    {
+#if NET9_0_OR_GREATER
+        return X509CertificateLoader.LoadCertificate(cert.GetEncoded());
+#else
+        return new X509Certificate2(cert.GetEncoded());
+#endif
+    }
+
+    [Fact]
     public async Task ExpiredCrl_WithCache_EvictsStaleEntry()
     {
         var (caKeyPair, bcRootCert) = CreateCaKeyPairAndRoot();

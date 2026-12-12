@@ -53,6 +53,7 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IScopeExpander _scopeExpander;
     private readonly IResourceStore _resourceStore;
+    private readonly IEnumerable<ICommunityX5cPolicy> _x5cPolicies = [];
 
     private const string Purpose = nameof(UdapDynamicClientRegistrationValidator);
 
@@ -64,6 +65,21 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
 
     private const int MaxLogoRedirects = 3;
     private static readonly TimeSpan LogoFetchTimeout = TimeSpan.FromSeconds(10);
+
+    public UdapDynamicClientRegistrationValidator(
+        TrustChainValidator trustChainValidator,
+        HttpClient httpClient,
+        IReplayCache replayCache,
+        ServerSettings serverSettings,
+        IHttpContextAccessor httpContextAccessor,
+        IScopeExpander scopeExpander,
+        IResourceStore resourceStore, //TODO use CachingResourceStore
+        ILogger<UdapDynamicClientRegistrationValidator> logger,
+        IEnumerable<ICommunityX5cPolicy> x5cPolicies)
+        : this(trustChainValidator, httpClient, replayCache, serverSettings, httpContextAccessor, scopeExpander, resourceStore, logger)
+    {
+        _x5cPolicies = x5cPolicies;
+    }
 
     public UdapDynamicClientRegistrationValidator(
         TrustChainValidator trustChainValidator,
@@ -263,12 +279,7 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
                 $"{UdapDynamicClientRegistrationErrorDescriptions.InvalidAud}: {aud}"));
         }
 
-        var endpoint = new Uri(_httpContextAccessor.HttpContext!.Request.GetDisplayUrl());
-
-        if (Uri.Compare(endpoint, aud,
-                UriComponents.Host | UriComponents.PathAndQuery | UriComponents.Port,
-                UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase)
-            != 0)
+        if (!AudienceMatchesRegistrationEndpoint(document.Audience!, aud))
         {
             _logger.LogWarning("{Error}::{Description}",
                 UdapDynamicClientRegistrationErrors.InvalidSoftwareStatement,
@@ -358,7 +369,10 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
 
         _logger.LogDebug("Validating chain for client certificate {Thumbprint}", publicCert.Thumbprint);
 
-        if (!await ValidateChainAsync(context, jsonWebToken, jwtHeader, intermediateCertificates, anchorCertificates, anchors))
+        var (chainValidationResult, issuingIntermediateRequired) =
+            await ValidateChainAsync(context, jsonWebToken, jwtHeader, intermediateCertificates, anchorCertificates, anchors);
+
+        if (chainValidationResult == null)
         {
             _logger.LogWarning("{Error}::{Description}",
                 UdapDynamicClientRegistrationErrors.UnapprovedSoftwareStatement,
@@ -383,6 +397,20 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
         }
 
         _logger.LogDebug("Chain Validated");
+
+        if (issuingIntermediateRequired &&
+            !X5cIssuingIntermediate.IsPresent(Getx5c(jwtHeader), chainValidationResult))
+        {
+            _logger.LogWarning("{Error}::{Description} Community: {Community} Client Thumbprint: {Thumbprint}",
+                UdapDynamicClientRegistrationErrors.InvalidSoftwareStatement,
+                UdapDynamicClientRegistrationErrorDescriptions.X5cMissingIssuingIntermediate,
+                chainValidationResult.CommunityName,
+                publicCert.Thumbprint);
+
+            return new UdapDynamicClientRegistrationValidationResult(
+                UdapDynamicClientRegistrationErrors.InvalidSoftwareStatement,
+                UdapDynamicClientRegistrationErrorDescriptions.X5cMissingIssuingIntermediate);
+        }
 
         var (org, dataHolder) = ResolveOrgAndDataHolder(_httpContextAccessor.HttpContext, aud);
         context.Organization = org;
@@ -562,6 +590,42 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
         _logger.LogDebug("Validation success");
 
         return await Task.FromResult(new UdapDynamicClientRegistrationValidationResult(document));
+    }
+
+    /// <summary>
+    /// SSRAA 2.0 and later: the software statement <c>aud</c> must equal the registration endpoint exactly
+    /// (case-sensitive, no normalization). It is compared against each URL a client may have been told to use
+    /// (see <see cref="AdvertisedEndpointUris"/>). SSRAA 1.1 keeps the lenient comparison: host, port, path and
+    /// query compared case-insensitively.
+    /// </summary>
+    internal bool AudienceMatchesRegistrationEndpoint(string audience, Uri aud)
+    {
+        var httpContext = _httpContextAccessor.HttpContext!;
+
+        if (_serverSettings.SsraaVersion.RequiresExactUriComparison())
+        {
+            var endpoints = AdvertisedEndpointUris.Resolve(
+                httpContext,
+                Constants.ProtocolRoutePaths.Register,
+                Duende.IdentityModel.OidcConstants.Discovery.RegistrationEndpoint);
+
+            if (endpoints.Contains(audience, StringComparer.Ordinal))
+            {
+                return true;
+            }
+
+            _logger.LogWarning(
+                "Software statement aud {Aud} does not exactly match the registration endpoint ({Endpoints}); SSRAA {SsraaVersion} compares URIs as case-sensitive strings",
+                audience, string.Join(", ", endpoints), _serverSettings.SsraaVersion);
+
+            return false;
+        }
+
+        var endpoint = new Uri(httpContext.Request.GetDisplayUrl());
+
+        return Uri.Compare(endpoint, aud,
+                   UriComponents.Host | UriComponents.PathAndQuery | UriComponents.Port,
+                   UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0;
     }
 
     // Extracts org/dataholder from:
@@ -808,7 +872,17 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
         return new UdapDynamicClientRegistrationValidationResult(string.Empty);
     }
 
-    private async Task<bool> ValidateChainAsync(
+    /// <summary>
+    /// Validates the trust chain of the first x5c certificate and returns the validation result when trusted, otherwise null.
+    /// <para>
+    /// Communities an <see cref="ICommunityX5cPolicy"/> claims are tried first: their chain is built from the other
+    /// x5c entries and the configured intermediates only, with no AIA download. When that chain is trusted,
+    /// <c>IssuingIntermediateRequired</c> is true and the caller checks that x5c carries the issuing intermediate.
+    /// All other communities are validated as before: from the configured intermediates and AIA, never from the
+    /// other x5c entries, and only against anchors that belong to at least one community the policies do not claim.
+    /// </para>
+    /// </summary>
+    private async Task<(ChainValidationResult? Result, bool IssuingIntermediateRequired)> ValidateChainAsync(
         UdapDynamicClientRegistrationContext context,
         JsonWebToken jwtSecurityToken,
         JwtHeader jwtHeader,
@@ -818,7 +892,6 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
     {
         var x5cArray = Getx5c(jwtHeader);
 
-        // TODO: no test cases for x5c with intermediate certificates.
         if (x5cArray != null)
         {
 #if NET9_0_OR_GREATER
@@ -826,21 +899,82 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
 #else
             var cert = new X509Certificate2(Convert.FromBase64String(x5cArray.First()));
 #endif
+            var clientName = context.Document?.ClientName ?? string.Empty;
+            var anchorList = anchors?.ToList();
+            var policyAnchors = anchorList?
+                .Where(a => X5cIssuingIntermediate.IsRequired(_x5cPolicies, a.Community))
+                .ToList() ?? [];
 
-            var result = await _trustChainValidator.IsTrustedCertificateAsync(
-                context.Document?.ClientName ?? string.Empty,
-                cert,
-                intermediateCertificates,
-                anchorCertificates,
-                anchors);
+            ChainValidationResult? result = null;
+            var issuingIntermediateRequired = false;
 
-            if (result.IsValid)
+            if (policyAnchors.Count != 0)
+            {
+                var policyThumbprints = policyAnchors.Select(a => a.Thumbprint).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var policyAnchorCertificates = new X509Certificate2Collection(
+                    anchorCertificates.Where(c => policyThumbprints.Contains(c.Thumbprint)).ToArray());
+
+                var policyIntermediates = X5cIssuingIntermediate.ReadIntermediates(x5cArray);
+                if (intermediateCertificates != null)
+                {
+                    policyIntermediates.AddRange(intermediateCertificates);
+                }
+
+                if (policyAnchorCertificates.Count != 0)
+                {
+                    var policyResult = await _trustChainValidator.IsTrustedCertificateAsync(
+                        clientName,
+                        cert,
+                        policyIntermediates,
+                        policyAnchorCertificates,
+                        policyAnchors,
+                        communityName: null,
+                        allowAiaDownload: false);
+
+                    if (policyResult.IsValid)
+                    {
+                        result = policyResult;
+                        issuingIntermediateRequired = true;
+                    }
+                }
+
+                if (result == null)
+                {
+                    // Anchors used only by policy communities are left out, so a chain completed through AIA
+                    // can never place the client in one of those communities.
+                    var otherAnchors = anchorList!.Except(policyAnchors).ToList();
+                    var otherThumbprints = otherAnchors.Select(a => a.Thumbprint).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var otherAnchorCertificates = new X509Certificate2Collection(
+                        anchorCertificates.Where(c => otherThumbprints.Contains(c.Thumbprint) || !policyThumbprints.Contains(c.Thumbprint)).ToArray());
+
+                    if (otherAnchorCertificates.Count != 0)
+                    {
+                        result = await _trustChainValidator.IsTrustedCertificateAsync(
+                            clientName,
+                            cert,
+                            intermediateCertificates,
+                            otherAnchorCertificates,
+                            otherAnchors);
+                    }
+                }
+            }
+            else
+            {
+                result = await _trustChainValidator.IsTrustedCertificateAsync(
+                    clientName,
+                    cert,
+                    intermediateCertificates,
+                    anchorCertificates,
+                    anchors);
+            }
+
+            if (result is { IsValid: true })
             {
                 if (result.ChainElements.Count == 0)
                 {
                     _logger.LogError("Missing chain elements");
 
-                    return false;
+                    return (null, false);
                 }
 
                 // The client is stored under one community, and that community's registration and token rules
@@ -866,7 +1000,7 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
                         matchedThumbprint,
                         anchorCommunities);
 
-                    return false;
+                    return (null, false);
                 }
 
                 context.Issuer = jwtSecurityToken.Issuer;
@@ -874,11 +1008,11 @@ public class UdapDynamicClientRegistrationValidator : IUdapDynamicClientRegistra
                 context.CommunityName = result.CommunityName;
                 context.CertificateExpiration = result.ChainElements.First().Certificate.NotAfter.ToUniversalTime();
 
-                return true;
+                return (result, issuingIntermediateRequired);
             }
         }
 
-        return false;
+        return (null, false);
     }
 
     private string[]? _x5cArray;

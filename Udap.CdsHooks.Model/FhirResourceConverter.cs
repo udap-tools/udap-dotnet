@@ -17,7 +17,8 @@ using Hl7.Fhir.Serialization;
 namespace Udap.CdsHooks.Model;
 public class FhirResourceConverter : JsonConverter<Dictionary<string, Resource>>
 {
-    private readonly FhirJsonParser _fhirJsonParser = new FhirJsonParser();
+    private readonly FhirJsonDeserializer _fhirJsonDeserializer = new FhirJsonDeserializer();
+    private readonly FhirJsonSerializer _fhirJsonSerializer = new FhirJsonSerializer();
 
     public override Dictionary<string, Resource> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
@@ -45,7 +46,7 @@ public class FhirResourceConverter : JsonConverter<Dictionary<string, Resource>>
 
             using JsonDocument doc = JsonDocument.ParseValue(ref reader);
             var resourceJson = doc.RootElement.GetRawText();
-            var resource = _fhirJsonParser.Parse<Resource>(resourceJson);
+            var resource = _fhirJsonDeserializer.Deserialize<Resource>(resourceJson);
             prefetch.Add(key, resource);
         }
 
@@ -54,18 +55,12 @@ public class FhirResourceConverter : JsonConverter<Dictionary<string, Resource>>
 
     public override void Write(Utf8JsonWriter writer, Dictionary<string, Resource> value, JsonSerializerOptions options)
     {
-        var serializerSettings = new SerializerSettings();
-        if (options.WriteIndented)
-        {
-            serializerSettings.Pretty = true;
-        }
-
         writer.WriteStartObject();
 
         foreach (var kvp in value)
         {
             writer.WritePropertyName(kvp.Key);
-            var resourceJson = new FhirJsonSerializer(serializerSettings).SerializeToString(kvp.Value);
+            var resourceJson = _fhirJsonSerializer.SerializeToString(kvp.Value, pretty: options.WriteIndented);
 
             // Console.WriteLine(resourceJson);
             var indentedResourceJson = IndentJson(resourceJson, 2);

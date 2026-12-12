@@ -32,6 +32,24 @@ public class UdapMetadataConfig
     public HashSet<string>? UdapCertificationsRequired { get; set; }
 
     /// <summary>
+    /// Per-community override for udap_authorization_extensions_supported.
+    /// When set, replaces the root-level <see cref="UdapMetadataOptions.UdapAuthorizationExtensionsSupported"/>.
+    /// </summary>
+    public HashSet<string>? UdapAuthorizationExtensionsSupported { get; set; }
+
+    /// <summary>
+    /// Per-community override for udap_authorization_extensions_required.
+    /// When set, replaces the root-level <see cref="UdapMetadataOptions.UdapAuthorizationExtensionsRequired"/>.
+    /// </summary>
+    public HashSet<string>? UdapAuthorizationExtensionsRequired { get; set; }
+
+    /// <summary>
+    /// Per-community override for scopes_supported.
+    /// When set, replaces the root-level <see cref="UdapMetadataOptions.ScopesSupported"/>.
+    /// </summary>
+    public HashSet<string>? ScopesSupported { get; set; }
+
+    /// <summary>
     /// See <a href="http://hl7.org/fhir/us/udap-security/discovery.html#signed-metadata-elements">Signed metadata elements</a>
     /// Signed Metadata JWT claims
     /// </summary>

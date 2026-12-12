@@ -17,28 +17,37 @@ public class ServerSettings
 {
     /// <summary>
     /// Specifies which version of the HL7 UDAP Security IG (SSRAA) this server enforces.
-    /// Default is <see cref="SsraaVersion.V2_0"/> for new deployments.
-    /// Set to <see cref="SsraaVersion.V1_1"/> to allow PKCE and state to remain optional.
+    /// Default is <see cref="SsraaVersion.V3_0"/>.
+    /// V2_0 and V3_0 require PKCE and state and compare URI values in JWTs (software statement and client
+    /// assertion <c>aud</c>) as exact, case-sensitive strings. V3_0 also rejects a FHIR base URL ending in "/".
+    /// Set to <see cref="SsraaVersion.V1_1"/> to allow PKCE and state to remain optional and to keep the
+    /// lenient URI comparison.
     /// </summary>
     [JsonPropertyName("SsraaVersion")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
-    public SsraaVersion SsraaVersion { get; set; } = SsraaVersion.V2_0;
+    public SsraaVersion SsraaVersion { get; set; } = SsraaVersion.V3_0;
 
     /// <summary>
     /// Effective PKCE requirement. When <see cref="RequirePkce"/> is explicitly set (true or false),
     /// that value is used. Otherwise falls back to <see cref="SsraaVersion"/> policy:
-    /// V2_0 requires PKCE, V1_1 does not.
+    /// V2_0 and later require PKCE, V1_1 does not.
     /// </summary>
     [JsonIgnore]
-    public bool EffectiveRequirePkce => RequirePkce ?? (SsraaVersion == SsraaVersion.V2_0);
+    public bool EffectiveRequirePkce => RequirePkce ?? SsraaVersion.RequiresPkceAndState();
 
     /// <summary>
     /// Effective state parameter requirement. When <see cref="ForceStateParamOnAuthorizationCode"/>
     /// is explicitly set (true or false), that value is used. Otherwise falls back to
-    /// <see cref="SsraaVersion"/> policy: V2_0 requires state, V1_1 does not.
+    /// <see cref="SsraaVersion"/> policy: V2_0 and later require state, V1_1 does not.
     /// </summary>
     [JsonIgnore]
-    public bool EffectiveForceState => ForceStateParamOnAuthorizationCode ?? (SsraaVersion == SsraaVersion.V2_0);
+    public bool EffectiveForceState => ForceStateParamOnAuthorizationCode ?? SsraaVersion.RequiresPkceAndState();
+
+    /// <summary>
+    /// True when URI values in JWTs are compared exactly (V2_0 and later).
+    /// </summary>
+    [JsonIgnore]
+    public bool EffectiveExactUriComparison => SsraaVersion.RequiresExactUriComparison();
 
     [JsonPropertyName("DefaultSystemScopes")]
     public string? DefaultSystemScopes { get; set; }
@@ -136,6 +145,19 @@ public class ServerSettings
     /// forward it downstream. Set to false to keep the pre-0.9.7 token shape.
     /// </summary>
     public bool IncludePurposeOfUseClaims { get; set; } = true;
+
+    /// <summary>
+    /// Certifications required at registration, per community. Empty by default, so no certification
+    /// is required. For a community listed here, a registration is rejected unless its <c>certifications</c>
+    /// array holds a valid certification (signature, <c>x5c</c> chain to an anchor of the client's community,
+    /// <c>iss</c>/<c>sub</c>, <c>exp</c>) whose <c>certification_uris</c> includes each required URI.
+    /// A missing or untrusted certification is rejected with <c>unapproved_software_statement</c>; an invalid
+    /// one with <c>invalid_software_statement</c>.
+    /// Keep this in step with the <c>udap_certifications_required</c> the resource server advertises.
+    ///
+    /// <a href="https://www.udap.org/udap-certifications-and-endorsements-stu1.html#section-6">UDAP Certifications and Endorsements section 6</a>
+    /// </summary>
+    public List<UdapCertificationRequirement> CommunityCertificationsRequired { get; set; } = [];
 }
 
 

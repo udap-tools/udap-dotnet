@@ -20,6 +20,40 @@ using Udap.Model.Registration;
 using ECCurve = System.Security.Cryptography.ECCurve;
 
 namespace Udap.Model.Statement;
+public static class EcdsaSigningAlgorithm
+{
+    /// <summary>
+    /// Returns the JWS algorithm that RFC 7518 section 3.4 pairs with the certificate's ECDSA curve
+    /// (P-256 = ES256, P-384 = ES384, P-521 = ES512), or null when the certificate has no ECDSA key
+    /// or an unsupported curve.
+    /// </summary>
+    public static string? ForCertificate(X509Certificate2 certificate)
+    {
+        using var publicKey = certificate.GetECDsaPublicKey();
+
+        if (publicKey == null)
+        {
+            return null;
+        }
+
+        var oid = publicKey.ExportParameters(false).Curve.Oid;
+
+        return oid.Value switch
+        {
+            "1.2.840.10045.3.1.7" => UdapConstants.SupportedAlgorithm.ES256, // nistP256
+            "1.3.132.0.34" => UdapConstants.SupportedAlgorithm.ES384,        // nistP384
+            "1.3.132.0.35" => UdapConstants.SupportedAlgorithm.ES512,        // nistP521
+            _ => oid.FriendlyName switch
+            {
+                "nistP256" or "ECDSA_P256" => UdapConstants.SupportedAlgorithm.ES256,
+                "nistP384" or "ECDSA_P384" => UdapConstants.SupportedAlgorithm.ES384,
+                "nistP521" or "ECDSA_P521" => UdapConstants.SupportedAlgorithm.ES512,
+                _ => null
+            }
+        };
+    }
+}
+
 public class SignedSoftwareStatementBuilder<T> where T : class, ISoftwareStatementSerializer
 {
     private readonly List<X509Certificate2> _certificates;
@@ -39,6 +73,20 @@ public class SignedSoftwareStatementBuilder<T> where T : class, ISoftwareStateme
     public static SignedSoftwareStatementBuilder<T> Create(List<X509Certificate2> certificates, T document)
     {
         return new SignedSoftwareStatementBuilder<T>(certificates, document);
+    }
+
+    /// <summary>
+    /// Create a builder whose <c>x5c</c> header carries <paramref name="certificate"/> followed by the
+    /// intermediate(s) that issued it. The issuing chain is picked out of <paramref name="intermediates"/>
+    /// and ordered nearest issuer first; certificates that are not part of the chain and self-signed roots
+    /// are left out. See <see cref="X5cChain.Build"/>.
+    /// </summary>
+    /// <param name="certificate">The signing (leaf) certificate, with its private key.</param>
+    /// <param name="intermediates">Candidate CA certificates, for example those loaded alongside the signing certificate.</param>
+    /// <param name="document">The payload to sign.</param>
+    public static SignedSoftwareStatementBuilder<T> Create(X509Certificate2 certificate, IEnumerable<X509Certificate2>? intermediates, T document)
+    {
+        return new SignedSoftwareStatementBuilder<T>(X5cChain.Build(certificate, intermediates), document);
     }
 
     //
@@ -93,8 +141,9 @@ public class SignedSoftwareStatementBuilder<T> where T : class, ISoftwareStateme
     public string BuildECDSA(string? algorithm = null)
     {
         var x5cStrings = new List<string>();
-        algorithm ??= UdapConstants.SupportedAlgorithm.ES256;
         var endCertificate = _certificates.First();
+        // Default to the algorithm that matches the key's curve rather than always ES256.
+        algorithm ??= EcdsaSigningAlgorithm.ForCertificate(endCertificate) ?? UdapConstants.SupportedAlgorithm.ES256;
         var key = endCertificate.GetECDsaPrivateKey();
         using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP384);
 

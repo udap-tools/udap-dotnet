@@ -141,8 +141,10 @@ Not covered yet:
   the data holder. Only the constant names exist today.
 - Signed Request Objects (JAR, RFC 9101) inside a PAR.
 
-PAR is not meant to be combined with Tiered OAuth, and an `idp` parameter in a pushed request does not
-start a Tiered OAuth login.
+PAR and Tiered OAuth can be used together. PAR covers only the leg between the client and this server:
+the client pushes its request, `idp` included, and the server reads `idp`, `scope` and `redirect_uri`
+from the pushed request when the browser arrives with `client_id` and `request_uri` alone. The server's
+own request to the IdP stays an ordinary authorization request.
 
 ## Community Validation Rules
 

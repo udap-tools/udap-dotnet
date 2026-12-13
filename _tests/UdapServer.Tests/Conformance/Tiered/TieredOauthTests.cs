@@ -15,6 +15,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using Duende.IdentityModel.Client;
 using Duende.IdentityServer;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Test;
@@ -26,6 +27,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using NSubstitute;
 using Udap.Client;
+using Udap.Client.Extensions;
 using Udap.Client.Configuration;
 using Udap.Common;
 using Udap.Common.Certificates;
@@ -1270,6 +1272,75 @@ public class TieredOauthTests
         Assert.Null(documentResponse.GetError());
 
         return documentResponse;
+    }
+
+    /// <summary>
+    /// Tiered OAuth after a Pushed Authorization Request (RFC 9126). PAR is only between the client and this
+    /// server: the client pushes its request, idp included, and the browser arrives with client_id and
+    /// request_uri alone. The server must find idp in the pushed request and still hand sign-in to that IdP
+    /// with an ordinary authorize redirect.
+    /// </summary>
+    [Fact]
+    public async Task Tiered_OAuth_With_Pushed_Authorization_Request()
+    {
+        BuildUdapAuthorizationServer();
+        BuildUdapIdentityProvider1();
+
+        var resultDocument = await RegisterClientWithAuthServer();
+        _mockAuthorServerPipeline.RemoveSessionCookie();
+        _mockAuthorServerPipeline.RemoveLoginCookie();
+        var clientId = resultDocument!.ClientId!;
+
+        var dynamicIdp = _mockAuthorServerPipeline.ApplicationServices.GetRequiredService<DynamicIdp>();
+        dynamicIdp.Name = _mockIdPPipeline.BaseUrl;
+
+        var clientState = Guid.NewGuid().ToString();
+        var parEndpoint = UdapAuthServerPipeline.BaseUrl + "/connect/par";
+
+        var parRequest = PushedAuthorizationRequestBuilder.Create(clientId, parEndpoint, LoadClientCertificate())
+            .WithScope("udap openid user/*.read")
+            .WithRedirectUri("https://code_client/callback")
+            .WithState(clientState)
+            .Build();
+        parRequest.Parameters.Add("idp", "https://idpserver");
+
+        var parResponse = await _mockAuthorServerPipeline.BackChannelClient.PushAuthorizationAsync(parRequest);
+        Assert.False(parResponse.IsError, parResponse.Raw);
+
+        var clientAuthorizeUrl = QueryHelpers.AddQueryString(
+            UdapAuthServerPipeline.AuthorizeEndpoint,
+            new Dictionary<string, string?> { ["client_id"] = clientId, ["request_uri"] = parResponse.RequestUri });
+
+        _mockAuthorServerPipeline.BrowserClient.AllowAutoRedirect = false;
+        _mockAuthorServerPipeline.BrowserClient.AllowCookies = false;
+        var response = await _mockAuthorServerPipeline.BrowserClient.GetAsync(clientAuthorizeUrl);
+        Assert.Equal(HttpStatusCode.SeeOther, response.StatusCode);
+        Assert.Contains("https://server/Account/Login", response.Headers.Location!.AbsoluteUri);
+
+        // The return URL the login flow carries has the reference and nothing of the request itself.
+        var returnUrl = QueryHelpers.ParseQuery(response.Headers.Location.Query).Single(p => p.Key == "ReturnUrl").Value.ToString();
+        var returnParams = QueryHelpers.ParseQuery(returnUrl[(returnUrl.IndexOf('?') + 1)..]);
+        Assert.Contains(returnParams, p => p.Key == "request_uri");
+        Assert.DoesNotContain(returnParams, p => p.Key == "idp");
+        Assert.DoesNotContain(returnParams, p => p.Key == "scope");
+
+        var schemes = await _mockAuthorServerPipeline.Resolve<IAuthenticationSchemeProvider>().GetAllSchemesAsync();
+        var challengeUrl = "https://server/externallogin/challenge?scheme=" + schemes.First().Name +
+                           "&returnUrl=" + Uri.EscapeDataString(returnUrl);
+
+        // Discovery of and registration with the IdP happen here, then the redirect to its authorize endpoint.
+        _mockAuthorServerPipeline.BrowserClient.AllowCookies = true;
+        var challengeResponse = await _mockAuthorServerPipeline.BrowserClient.GetAsync(challengeUrl);
+
+        Assert.Equal(HttpStatusCode.Redirect, challengeResponse.StatusCode);
+        Assert.StartsWith("https://idpserver/connect/authorize", challengeResponse.Headers.Location!.AbsoluteUri);
+
+        // The request to the IdP is an ordinary one: no request_uri, and the udap and openid scopes.
+        var idpParams = QueryHelpers.ParseQuery(challengeResponse.Headers.Location.Query);
+        Assert.DoesNotContain(idpParams, p => p.Key == "request_uri");
+        Assert.Contains("udap", idpParams["scope"].ToString());
+        Assert.Contains("openid", idpParams["scope"].ToString());
+        Assert.False(string.IsNullOrEmpty(idpParams["client_id"].ToString()));
     }
 
     /// <summary>

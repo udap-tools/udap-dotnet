@@ -147,6 +147,9 @@ internal static class HostingExtensions
                 options.UserInteraction.LogoutUrl = "/udapaccount/logout";
                 // options.KeyManagement.Enabled = false;
                 options.InputLengthRestrictions.Scope = 7000;
+                // Pushed Authorization Requests (RFC 9126): a request_uri lives for 60 seconds, as in the
+                // "UDAP JWT-Based Pushed Authorization Requests" working paper. PAR stays optional for clients.
+                options.PushedAuthorization.Lifetime = 60;
                 
             });
             // .AddSigningCredential(new X509Certificate2("./CertStore/issued/fhirLabsApiClientLocalhostCert.pfx", "udap-test"), UdapConstants.SupportedAlgorithm.RS256)

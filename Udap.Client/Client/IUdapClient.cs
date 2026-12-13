@@ -174,6 +174,21 @@ public interface IUdapClient : IUdapClientEvents
     Pkce GeneratePkce();
 
     /// <summary>
+    /// Sends a Pushed Authorization Request (<a href="https://www.rfc-editor.org/rfc/rfc9126">RFC 9126</a>),
+    /// built with <see cref="Udap.Model.Access.PushedAuthorizationRequestBuilder"/>.
+    /// <para>
+    /// The request is only sent to the endpoint the server signed: <see cref="PushedAuthorizationRequest.Address"/>
+    /// must equal the <c>pushed_authorization_request_endpoint</c> of the metadata validated by
+    /// <c>ValidateResource</c>. Otherwise nothing is sent, the returned response has
+    /// <see cref="ProtocolResponse.IsError"/> set and <see cref="IUdapClientEvents.TokenError"/> is raised.
+    /// </para>
+    /// </summary>
+    /// <param name="request">The pushed authorization request, including the UDAP-signed client assertion.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>A <see cref="PushedAuthorizationResponse"/> carrying the <c>request_uri</c> and its lifetime, or the error.</returns>
+    Task<PushedAuthorizationResponse> PushAuthorizationRequest(PushedAuthorizationRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Exchanges an authorization code for a token response using a UDAP-signed client assertion.
     /// </summary>
     /// <param name="tokenRequest">The authorization code token request containing the code, redirect URI, and client assertion.</param>

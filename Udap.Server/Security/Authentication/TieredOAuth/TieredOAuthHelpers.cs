@@ -7,6 +7,7 @@
 // */
 #endregion
 
+using System.Collections.Specialized;
 using System.Web;
 using Duende.IdentityServer.Services;
 using Duende.IdentityModel;
@@ -19,6 +20,39 @@ using Udap.Server.Configuration;
 namespace Udap.Server.Security.Authentication.TieredOAuth;
 public static class TieredOAuthHelpers
 {
+    /// <summary>
+    /// The parameters of the client's authorization request, given the return URL the login flow carries.
+    /// Normally they are the return URL's query string. After a Pushed Authorization Request (RFC 9126) the
+    /// return URL holds only <c>client_id</c> and <c>request_uri</c>, and <c>idp</c>, <c>scope</c> and the rest
+    /// are in the request the client pushed; they are then read from there.
+    /// </summary>
+    public static async Task<NameValueCollection> ReadAuthorizeParametersAsync(
+        IIdentityServerInteractionService? interactionService,
+        string? returnUrl,
+        CancellationToken ct = default)
+    {
+        returnUrl ??= string.Empty;
+        var query = HttpUtility.ParseQueryString(returnUrl);
+
+        if (interactionService == null || !ReferencesPushedRequest(returnUrl))
+        {
+            return query;
+        }
+
+        var context = await interactionService.GetAuthorizationContextAsync(returnUrl, ct);
+
+        return context?.Parameters ?? query;
+    }
+
+    private static bool ReferencesPushedRequest(string returnUrl)
+    {
+        var queryStart = returnUrl.IndexOf('?');
+        var requestUri = HttpUtility.ParseQueryString(queryStart < 0 ? returnUrl : returnUrl[(queryStart + 1)..])
+            .Get(OidcConstants.AuthorizeRequest.RequestUri);
+
+        return requestUri?.StartsWith(Constants.PushedAuthorization.RequestUriPrefix, StringComparison.Ordinal) == true;
+    }
+
     public static Task<AuthenticationProperties> BuildDynamicTieredOAuthOptions(
         IIdentityServerInteractionService interactionService,
         IUdapClient udapClient,
@@ -59,7 +93,7 @@ public static class TieredOAuthHelpers
         };
 
         
-        var originalRequestParams = HttpUtility.ParseQueryString(returnUrl);
+        var originalRequestParams = await ReadAuthorizeParametersAsync(interactionService, returnUrl);
         var idp = (originalRequestParams.GetValues("idp") ?? throw new InvalidOperationException()).Last();
 
         var parts = idp.Split('?', StringSplitOptions.RemoveEmptyEntries);

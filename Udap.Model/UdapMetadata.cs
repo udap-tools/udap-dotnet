@@ -272,6 +272,15 @@ public class UdapMetadata
     [JsonPropertyName(UdapConstants.Discovery.TokenEndpoint)]
     public string? TokenEndpoint { get; set; }
 
+    /// <summary>
+    /// <span style="background-color:#f0ad4e;">optional</span><br/>
+    /// A string containing the absolute URL of the Authorization Server's Pushed Authorization Request
+    /// endpoint (RFC 9126). Present only when the server accepts pushed authorization requests.
+    /// </summary>
+    [JsonPropertyName(UdapConstants.Discovery.PushedAuthorizationRequestEndpoint)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PushedAuthorizationRequestEndpoint { get; set; }
+
 
     /// <summary>
     /// <span style="background-color:#5cb85c;">required</span><br/>

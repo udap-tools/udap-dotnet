@@ -3,13 +3,26 @@ name: "CodeQL"
 on:
   push:
     branches: [ "main", "develop" ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
   pull_request:
     branches: [ "main", "develop" ]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
   schedule:
     - cron: '43 1 * * 6'
 
 permissions:
   contents: read
+
+# A newer push to the same branch or pull request replaces the analysis still running for it.
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analyze:
@@ -34,7 +47,7 @@ jobs:
           10.0.x
 
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
       with:
         languages: csharp
         build-mode: manual
@@ -47,6 +60,6 @@ jobs:
         dotnet build -c Release Udap.sln
 
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
       with:
         category: "/language:csharp"

@@ -18,6 +18,7 @@ using System.Text.Json;
 using System.Web;
 using Duende.IdentityModel;
 using Duende.IdentityModel.Client;
+using Duende.IdentityServer.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Http;
@@ -410,6 +411,9 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
     //     return null;
     // }
 
+    /// <summary>Name of the authentication property that carries the client's <c>idp</c> to the callback.</summary>
+    private const string TieredOAuthIdpItem = "udap_tiered_idp";
+
     /// <inheritdoc />
     protected override async Task<OAuthTokenResponse> ExchangeCodeAsync(OAuthCodeExchangeContext context)
     {
@@ -418,8 +422,12 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
         // Parameter names only: the callback query carries the authorization code.
         Logger.LogDebug("Callback query parameters: {QueryParameters}", string.Join(", ", Context.Request.Query.Keys));
 
-        var originalRequestParams = HttpUtility.ParseQueryString(context.Properties.Items["returnUrl"] ?? "~/");
-        var idp = (originalRequestParams.GetValues("idp") ?? throw new InvalidOperationException()).Last();
+        if (!context.Properties.Items.TryGetValue(TieredOAuthIdpItem, out var idp) || string.IsNullOrEmpty(idp))
+        {
+            var originalRequestParams = HttpUtility.ParseQueryString(context.Properties.Items["returnUrl"] ?? "~/");
+            idp = (originalRequestParams.GetValues("idp") ?? throw new InvalidOperationException()).Last();
+        }
+
         var idpUri = new Uri(idp);
         var communityParam = (HttpUtility.ParseQueryString(idpUri.Query).GetValues("community") ?? Array.Empty<string>()).LastOrDefault();
 
@@ -505,9 +513,16 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
     /// <inheritdoc />
     protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
-        var requestParams = HttpUtility.ParseQueryString(properties.Items["returnUrl"] ?? "~/");
-        
+        // After a Pushed Authorization Request the return URL holds only client_id and request_uri; the client's
+        // idp, scope and redirect_uri are then in the request it pushed.
+        var requestParams = await TieredOAuthHelpers.ReadAuthorizeParametersAsync(
+            Context.RequestServices.GetService<IIdentityServerInteractionService>(),
+            properties.Items["returnUrl"] ?? "~/",
+            Context.RequestAborted);
+
         var idpParam = (requestParams.GetValues("idp") ?? throw new InvalidOperationException()).Last();
+        // Kept for the callback, which has no other way to learn the idp of a pushed request once it is consumed.
+        properties.Items[TieredOAuthIdpItem] = idpParam;
         var scope = (requestParams.GetValues("scope") ?? throw new InvalidOperationException()).First();
 
         _ = scope.FromSpaceSeparatedString().FirstOrDefault(s => s == UdapConstants.StandardScopes.Udap) ?? throw new Exception("Missing required udap scope from client for Tiered OAuth");

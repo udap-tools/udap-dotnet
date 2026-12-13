@@ -87,6 +87,65 @@ accept both; see [FHIR-52960](https://jira.hl7.org/browse/FHIR-52960)). Error re
 parameters are URL-encoded and appended correctly when the `redirect_uri` already carries
 a query string.
 
+## Pushed Authorization Requests (PAR)
+
+IdentityServer's PAR endpoint (`/connect/par`, [RFC 9126](https://www.rfc-editor.org/rfc/rfc9126))
+works for UDAP clients. This follows the "PAR without JAR" form of the draft working paper
+*UDAP JWT-Based Pushed Authorization Requests* (2026-12-07): it is a draft, so expect changes.
+
+1. The client POSTs the authorization parameters (`response_type`, `redirect_uri`, `scope`, `state`,
+   PKCE, ...) to `/connect/par`, and authenticates exactly as at the token endpoint:
+   `client_assertion_type`, `client_assertion` (the UDAP Authentication Token) and `udap=1`.
+   Authorization Extension Objects (`hl7-b2b`, `hl7-b2b-user`, ...) go in that token's `extensions` claim.
+2. The server returns a `request_uri`. It is single use and bound to the client.
+3. The client sends only `client_id` and `request_uri` to `/connect/authorize`.
+4. The client exchanges the code at the token endpoint with a **new** Authentication Token that
+   carries **no** extension objects.
+
+What `AddUdapServer` adds on top of IdentityServer:
+
+| Rule | Where |
+|---|---|
+| The Authentication Token's `aud` may be the server's base URL (issuer), its token endpoint or its PAR endpoint | `UdapJwtSecretValidator` |
+| Extension objects are validated at PAR with the same `IUdapAuthorizationExtensionValidator` and community validators the token endpoint uses, as an `authorization_code` request. A failure is returned from PAR (`invalid_request`), before the user is involved | `UdapCustomAuthorizeRequestValidator` |
+| `state` is required at PAR whenever it is required at the authorization endpoint | `UdapCustomAuthorizeRequestValidator` |
+| The validated extension objects travel with the authorization code and apply to the token request (required extensions, `purpose_of_use` claims) | `UdapAuthorizeResponseGenerator`, `UdapCustomTokenRequestValidator` |
+| A token request that repeats extension objects after a PAR is rejected (`invalid_request`) | `UdapCustomTokenRequestValidator` |
+| The Authentication Token used at PAR cannot be reused at the token endpoint (same replay cache) | `UdapJwtSecretValidator` |
+
+The two PAR services are registered with `TryAdd`, like the token request validator, so call
+`AddUdapServer` before `AddIdentityServer`.
+
+Set the lifetime of a `request_uri`, and whether PAR is required, with IdentityServer's own options:
+
+```csharp
+builder.Services.AddIdentityServer(options =>
+{
+    options.PushedAuthorization.Lifetime = 60;      // seconds
+    options.PushedAuthorization.Required = false;   // or per client: Client.RequirePushedAuthorization
+});
+```
+
+A resource server advertises the endpoint by setting `PushedAuthorizationRequestEndpoint` next to the
+other endpoints in `SignedMetadataConfig`. It is then published as `pushed_authorization_request_endpoint`
+in the UDAP metadata and in `signed_metadata`. `Udap.Client` only uses a PAR endpoint that is signed.
+
+Clients build the request with `PushedAuthorizationRequestBuilder` (Udap.Model) and send it with
+`HttpClient.PushAuthorizationAsync` (Duende.IdentityModel).
+
+Not covered yet:
+
+- Validating the `id_token` of the paper's `udap-user-id-token` extension object, and using it to identify
+  the user at the authorization endpoint. This is the case PAR is aimed at: the user has already proved
+  their identity to an identity service through the client app, and the app presents that `id_token` to
+  the data holder. Only the constant names exist today.
+- Signed Request Objects (JAR, RFC 9101) inside a PAR.
+
+PAR and Tiered OAuth can be used together. PAR covers only the leg between the client and this server:
+the client pushes its request, `idp` included, and the server reads `idp`, `scope` and `redirect_uri`
+from the pushed request when the browser arrives with `client_id` and `request_uri` alone. The server's
+own request to the IdP stays an ordinary authorization request.
+
 ## Community Validation Rules
 
 UDAP supports multiple trust communities, each with its own validation rules for token requests and client registration. The validation pipeline is pluggable via `ICommunityTokenValidator` and `ICommunityRegistrationValidator`.

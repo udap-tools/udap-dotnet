@@ -137,6 +137,10 @@ public class UdapLoginService : IUdapLoginService
             tieredOAuthIdp = udapIdp.FirstOrDefault();
         }
 
+        // After a Pushed Authorization Request (RFC 9126) the return URL holds only client_id and request_uri;
+        // the idp the client asked for is in the request it pushed.
+        tieredOAuthIdp ??= context?.Parameters["idp"];
+
         var schemes = await _schemeProvider.GetAllSchemesAsync();
 
         var providers = schemes

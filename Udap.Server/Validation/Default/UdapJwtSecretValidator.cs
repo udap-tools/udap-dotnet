@@ -127,6 +127,7 @@ public class UdapJwtSecretValidator : ISecretValidator
 
         var tokenHandler = new JsonWebTokenHandler() { MaximumTokenSizeInBytes = _options.InputLengthRestrictions.Jwt };
         var exactUriComparison = _serverSettings.SsraaVersion.RequiresExactUriComparison();
+        var isPushedAuthorizationRequest = AdvertisedEndpointUris.IsPushedAuthorizationRequest(_httpContextAccessor.HttpContext);
 
         var tokenValidationParameters = new TokenValidationParameters
         {
@@ -139,8 +140,11 @@ public class UdapJwtSecretValidator : ISecretValidator
             ValidateAudience = true,
             // Audiences are compared ordinally. SSRAA 2.0 and later also forbid ignoring a trailing slash, and
             // accept the token endpoint as the server advertises it as well as the request URL (reverse proxies).
-            ValidAudiences = exactUriComparison
-                ? AdvertisedEndpointUris.Resolve(_httpContextAccessor.HttpContext, Constants.ProtocolRoutePaths.Token)
+            // At the PAR endpoint (RFC 9126) the server's base URL, token endpoint and PAR endpoint are all accepted.
+            ValidAudiences = exactUriComparison || isPushedAuthorizationRequest
+                ? AdvertisedEndpointUris.ResolveForClientAuthentication(
+                    _httpContextAccessor.HttpContext,
+                    isPushedAuthorizationRequest ? await _issuerNameService.GetCurrentAsync(ct) : null)
                 : [_httpContextAccessor.HttpContext?.Request.GetDisplayUrl() ?? string.Empty],
             IgnoreTrailingSlashWhenValidatingAudience = !exactUriComparison,
 

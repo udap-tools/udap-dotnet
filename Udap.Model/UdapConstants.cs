@@ -160,6 +160,10 @@ public static class UdapConstants
         public const string AuthorizationEndpoint = "authorization_endpoint";
         public const string TokenEndpoint = "token_endpoint";
         public const string RegistrationEndpoint = "registration_endpoint";
+        /// <summary>
+        /// The Pushed Authorization Request endpoint (RFC 9126), as named by RFC 9126 section 5.
+        /// </summary>
+        public const string PushedAuthorizationRequestEndpoint = "pushed_authorization_request_endpoint";
         public const string JwksUri = "jwks_uri";
     }
 
@@ -173,6 +177,25 @@ public static class UdapConstants
         /// </summary>
         public const string Hl7B2B = "hl7-b2b";
         public const string Hl7B2BUSER = "hl7-b2b-user";
+
+        /// <summary>
+        /// User ID Token Authorization Extension Object, from the "UDAP JWT-Based Pushed Authorization
+        /// Requests" working paper (2026-12-07). The paper is a draft and the key name may change.
+        /// </summary>
+        public const string UdapUserIdToken = "udap-user-id-token";
+    }
+
+    /// <summary>
+    /// User ID Token Authorization Extension Object.
+    /// Key Name: "udap-user-id-token"
+    /// </summary>
+    public static class UdapUserIdTokenAuthorizationExtension
+    {
+        public const string Version = "version";
+        public const string IdToken = "id_token";
+        public const string UseCase = "use_case";
+        public const string PurposeOfUse = "purpose_of_use";
+        public const string Consent = "consent";
     }
 
     /// <summary>

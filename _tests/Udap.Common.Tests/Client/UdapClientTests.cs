@@ -936,6 +936,54 @@ public class UdapClientTests
         ShouldHaveOneRegistrationWarning(logger, "Unable to register client_credentials client", "invalid_scope", null);
     }
 
+    /// <summary>
+    /// Both overloads put the issuer in iss and sub, and the logo in logo_uri.
+    /// The issuer is the certificate's second URI name, so a default pick of the first would also fail.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegisterClientCredentialsClient_IssuerAndLogo_LandInTheirOwnClaims(bool manyCertificates)
+    {
+        const string issuer = "https://fhirlabs.net:7016/fhir/r4";
+        const string logo = "https://example.com/logo.png";
+
+        var (httpClientMock, udapClientDiscoveryValidator, udapClientIOptions, trustAnchorStore) = await BuildClientSupport();
+
+        string? postedBody = null;
+        httpClientMock.SendAsync(Arg.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Post), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                postedBody = await call.Arg<HttpRequestMessage>().Content!.ReadAsStringAsync();
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("""{"client_id":"cc-client"}""", System.Text.Encoding.UTF8, "application/json")
+                };
+            });
+
+        udapClientIOptions.CurrentValue.Returns(new UdapClientOptions { ClientName = "Test Client" });
+
+        var udapClient = new UdapClient(
+            httpClientMock, udapClientDiscoveryValidator, udapClientIOptions,
+            _serviceProvider.GetRequiredService<ILogger<UdapClient>>());
+
+        (await udapClient.ValidateResource("https://fhirlabs.net/fhir/r4", trustAnchorStore)).IsError.ShouldBeFalse();
+
+        var result = manyCertificates
+            ? await udapClient.RegisterClientCredentialsClient(new[] { RegistrationCert() }, "system/*.read", issuer: issuer, logo: logo)
+            : await udapClient.RegisterClientCredentialsClient(RegistrationCert(), "system/*.read", issuer: issuer, logo: logo);
+
+        result.GetError().ShouldBeNull();
+        postedBody.ShouldNotBeNull();
+
+        using var request = JsonDocument.Parse(postedBody);
+        var softwareStatement = new JsonWebToken(request.RootElement.GetProperty("software_statement").GetString());
+
+        softwareStatement.Issuer.ShouldBe(issuer);
+        softwareStatement.Subject.ShouldBe(issuer);
+        softwareStatement.GetPayloadValue<string>(UdapConstants.RegistrationDocumentValues.LogoUri).ShouldBe(logo);
+    }
+
     private static X509Certificate2 RegistrationCert() =>
         new("CertStore/issued/fhirlabs.net.client.pfx", "udap-test");
 

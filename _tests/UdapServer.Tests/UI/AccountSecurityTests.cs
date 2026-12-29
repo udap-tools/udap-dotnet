@@ -247,6 +247,50 @@ public sealed class AccountSecurityTests : IDisposable
     }
 
     [Fact]
+    public async Task TheRightPassword_DoesNotGiveMoreGuessesAtTheCode()
+    {
+        using var scope = _services.CreateScope();
+        var user = await CreateUser(scope, "carol");
+        var security = Security(scope);
+        var store = scope.ServiceProvider.GetRequiredService<IUdapUserStore>();
+        await TurnOnAuthenticator(scope, user.Id);
+        _clock.Advance(TimeSpan.FromSeconds(30));
+
+        // Whoever knows the password sends it again between guesses.
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            (await store.ValidateCredentialsAsync("carol", "Correct-Horse-9")).ShouldNotBeNull();
+            (await security.VerifyAuthenticatorCodeAsync(user.Id, "000000")).LockedOut.ShouldBeFalse();
+        }
+
+        (await store.ValidateCredentialsAsync("carol", "Correct-Horse-9")).ShouldNotBeNull();
+        (await security.VerifyAuthenticatorCodeAsync(user.Id, "000000")).LockedOut.ShouldBeTrue();
+        (await store.ValidateCredentialsAsync("carol", "Correct-Horse-9")).ShouldBeNull("a locked account does not get past the password");
+    }
+
+    [Fact]
+    public async Task APassedSecondStep_ClearsTheWrongGuesses()
+    {
+        using var scope = _services.CreateScope();
+        var user = await CreateUser(scope, "carol");
+        var security = Security(scope);
+        var setup = await TurnOnAuthenticator(scope, user.Id);
+        _clock.Advance(TimeSpan.FromSeconds(30));
+
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            (await security.VerifyAuthenticatorCodeAsync(user.Id, "000000")).LockedOut.ShouldBeFalse();
+        }
+
+        (await security.VerifyAuthenticatorCodeAsync(user.Id, CodeFor(setup))).Succeeded.ShouldBeTrue();
+
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            (await security.VerifyAuthenticatorCodeAsync(user.Id, "000000")).LockedOut.ShouldBeFalse();
+        }
+    }
+
+    [Fact]
     public async Task ARecoveryCode_WorksOnce()
     {
         using var scope = _services.CreateScope();

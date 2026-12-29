@@ -122,8 +122,20 @@ public interface IUdapAccountService
     /// <param name="signInLink">The login page, for the email to someone who already has an account.</param>
     Task<UdapAccountResult> SignUpAsync(string email, string password, string? name, Func<string, string, string> confirmationLink, string signInLink, CancellationToken ct = default);
 
-    /// <summary>Confirms the address from the link in the email.</summary>
+    /// <summary>
+    /// Confirms the address from the link in the email, without asking who opened it. An account that has a
+    /// password is refused: use the overload that takes the password.
+    /// </summary>
+    [Obsolete("The link alone does not show that the person who opened it chose the account's password. Use the overload that takes the password.")]
     Task<bool> ConfirmEmailAsync(string? userId, string? token, CancellationToken ct = default);
+
+    /// <summary>
+    /// Confirms the address from the link in the email, for the person who chose the account's password. The
+    /// link shows they hold the mailbox, the password that the account is theirs: an account someone else
+    /// created with this address cannot be confirmed by its owner opening a link they did not ask for.
+    /// </summary>
+    Task<UdapEmailConfirmation> ConfirmEmailAsync(string? userId, string? token, string? password, CancellationToken ct = default)
+        => throw new NotSupportedException("This account service does not confirm an email address with the account's password.");
 
     /// <summary>Emails a password reset link when the address has an account with a password. Says nothing either way.</summary>
     Task RequestPasswordResetAsync(string email, Func<string, string, string> resetLink, CancellationToken ct = default);
@@ -133,6 +145,19 @@ public interface IUdapAccountService
     /// affected: a new password alone still does not sign them in.
     /// </summary>
     Task<UdapAccountResult> ResetPasswordAsync(string? userId, string? token, string newPassword, CancellationToken ct = default);
+}
+
+/// <summary>What became of a request to confirm an email address.</summary>
+public enum UdapEmailConfirmation
+{
+    /// <summary>The address is confirmed; the account can sign in.</summary>
+    Confirmed,
+
+    /// <summary>The link is not one this server sent for this account, or it is too old.</summary>
+    LinkNotValid,
+
+    /// <summary>The link is good and the password is not the account's.</summary>
+    WrongPassword
 }
 
 /// <param name="Succeeded">The request was accepted.</param>
@@ -203,7 +228,12 @@ public class UdapAccountService<TUser> : IUdapAccountService
 
             if (existing.Email != null && !existing.EmailConfirmed && existing.PasswordHash != null)
             {
-                // Signed up before and never confirmed: send the link again. The password is not changed.
+                // Signed up before and never confirmed: nobody has shown yet that the address is theirs, so
+                // the account is whoever signs up last. It takes this password, and the links sent before
+                // stop working with the security stamp, so a link only ever confirms the password of the
+                // sign-up it was sent for.
+                existing.PasswordHash = _users.PasswordHasher.HashPassword(existing, password);
+                await _users.UpdateSecurityStampAsync(existing);
                 await SendConfirmation(existing, confirmationLink);
             }
             else if (existing.Email != null)
@@ -248,6 +278,7 @@ public class UdapAccountService<TUser> : IUdapAccountService
         return UdapAccountResult.Success;
     }
 
+    [Obsolete("Use the overload that takes the password.")]
     public async Task<bool> ConfirmEmailAsync(string? userId, string? token, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(userId) || Decode(token) is not { } decoded || await _users.FindByIdAsync(userId) is not { } user)
@@ -260,6 +291,39 @@ public class UdapAccountService<TUser> : IUdapAccountService
             return true;
         }
 
+        // An account with a password is confirmed by the person who chose it, and by nobody else.
+        return user.PasswordHash == null && await Confirm(user, decoded);
+    }
+
+    public async Task<UdapEmailConfirmation> ConfirmEmailAsync(string? userId, string? token, string? password, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(userId) || Decode(token) is not { } decoded || await _users.FindByIdAsync(userId) is not { } user)
+        {
+            return UdapEmailConfirmation.LinkNotValid;
+        }
+
+        if (user.EmailConfirmed)
+        {
+            return UdapEmailConfirmation.Confirmed;
+        }
+
+        // The link first: the password is only looked at for someone who holds the mailbox.
+        if (!await _users.VerifyUserTokenAsync(user, _users.Options.Tokens.EmailConfirmationTokenProvider, UserManager<TUser>.ConfirmEmailTokenPurpose, decoded))
+        {
+            return UdapEmailConfirmation.LinkNotValid;
+        }
+
+        if (string.IsNullOrEmpty(password) || !await _users.CheckPasswordAsync(user, password))
+        {
+            _logger.LogInformation("Account {SubjectId} was not confirmed: the link is good and the password is not the account's", user.Id);
+            return UdapEmailConfirmation.WrongPassword;
+        }
+
+        return await Confirm(user, decoded) ? UdapEmailConfirmation.Confirmed : UdapEmailConfirmation.LinkNotValid;
+    }
+
+    private async Task<bool> Confirm(TUser user, string decoded)
+    {
         var result = await _users.ConfirmEmailAsync(user, decoded);
 
         if (result.Succeeded)
@@ -333,8 +397,8 @@ public class UdapAccountService<TUser> : IUdapAccountService
         Send(user.Email!, $"Confirm your email address for {options.ServerName}",
             $"Welcome. To finish creating your {options.ServerName} account, confirm this email address:\n\n" +
             $"{confirmationLink(user.Id, token)}\n\n" +
-            "After that, sign in and set up the second step of your sign-in (an authenticator app or a passkey).\n\n" +
-            "If you did not create this account, you can ignore this email.");
+            "You will be asked for the password you chose. After that, sign in and set up the second step of your sign-in (an authenticator app or a passkey).\n\n" +
+            "If you did not create this account, you can ignore this email: nobody can use it without this link and its password.");
     }
 
     /// <summary>Queued, not awaited: the answer must not depend on whose address it was, in words or in time.</summary>

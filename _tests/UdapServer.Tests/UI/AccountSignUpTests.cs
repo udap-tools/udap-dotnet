@@ -86,10 +86,18 @@ public sealed class AccountSignUpTests : IDisposable
         mail.Subject.ShouldContain("Confirm");
         var (userId, token) = LinkIn(mail.Body);
 
-        (await accounts.ConfirmEmailAsync(userId, token + "x")).ShouldBeFalse();
+        (await accounts.ConfirmEmailAsync(userId, token + "x", Password)).ShouldBe(UdapEmailConfirmation.LinkNotValid);
         (await store.ValidateCredentialsAsync(Email, Password)).ShouldBeNull();
 
-        (await accounts.ConfirmEmailAsync(userId, token)).ShouldBeTrue();
+        // The link alone is not enough: whoever opens it must know the password the account was created with.
+#pragma warning disable CS0618
+        (await accounts.ConfirmEmailAsync(userId, token)).ShouldBeFalse();
+#pragma warning restore CS0618
+        (await accounts.ConfirmEmailAsync(userId, token, "somebody else's password")).ShouldBe(UdapEmailConfirmation.WrongPassword);
+        (await accounts.ConfirmEmailAsync(userId, token, null)).ShouldBe(UdapEmailConfirmation.WrongPassword);
+        (await store.ValidateCredentialsAsync(Email, Password)).ShouldBeNull();
+
+        (await accounts.ConfirmEmailAsync(userId, token, Password)).ShouldBe(UdapEmailConfirmation.Confirmed);
 
         var user = await store.ValidateCredentialsAsync(Email, Password);
         user.ShouldNotBeNull();
@@ -112,7 +120,7 @@ public sealed class AccountSignUpTests : IDisposable
 
         await SignUp(accounts);
         var (userId, token) = LinkIn((await _mailbox.Next()).Body);
-        await accounts.ConfirmEmailAsync(userId, token);
+        await accounts.ConfirmEmailAsync(userId, token, Password);
 
         var again = await SignUp(accounts, password: "another long password");
 
@@ -130,21 +138,55 @@ public sealed class AccountSignUpTests : IDisposable
     }
 
     [Fact]
-    public async Task SigningUpAgainBeforeConfirming_SendsTheLinkAgain_AndKeepsTheFirstPassword()
+    public async Task AnAccountSomeoneElseCreatedWithMyAddress_BecomesMine_WhenISignUp()
     {
         using var scope = _services.CreateScope();
         var accounts = Accounts(scope);
-
-        await SignUp(accounts);
-        await _mailbox.Next();
-        await SignUp(accounts, password: "another long password");
-
-        var (userId, token) = LinkIn((await _mailbox.Next()).Body);
-        (await accounts.ConfirmEmailAsync(userId, token)).ShouldBeTrue();
-
         var store = scope.ServiceProvider.GetRequiredService<IUdapUserStore>();
-        (await store.ValidateCredentialsAsync(Email, "another long password")).ShouldBeNull();
+        const string theirs = "the first person's password";
+
+        // Someone who does not hold the mailbox signs up with the address first.
+        await SignUp(accounts, password: theirs);
+        var (userId, firstToken) = LinkIn((await _mailbox.Next()).Body);
+
+        // Its owner opens that link without having asked for it: it confirms nothing for them.
+        (await accounts.ConfirmEmailAsync(userId, firstToken, Password)).ShouldBe(UdapEmailConfirmation.WrongPassword);
+        (await store.ValidateCredentialsAsync(Email, theirs)).ShouldBeNull();
+
+        // The owner signs up: the account takes their password and the earlier link stops working.
+        await SignUp(accounts);
+        var (again, token) = LinkIn((await _mailbox.Next()).Body);
+        again.ShouldBe(userId);
+
+        (await accounts.ConfirmEmailAsync(userId, firstToken, theirs)).ShouldBe(UdapEmailConfirmation.LinkNotValid);
+        (await accounts.ConfirmEmailAsync(userId, token, theirs)).ShouldBe(UdapEmailConfirmation.WrongPassword);
+        (await accounts.ConfirmEmailAsync(userId, token, Password)).ShouldBe(UdapEmailConfirmation.Confirmed);
+
+        (await store.ValidateCredentialsAsync(Email, theirs)).ShouldBeNull();
         (await store.ValidateCredentialsAsync(Email, Password)).ShouldNotBeNull();
+        (await Users(scope).Users.CountAsync()).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ALinkSentForSomeoneElsesSignUp_DoesNotConfirmTheirPassword_ForTheOwner()
+    {
+        using var scope = _services.CreateScope();
+        var accounts = Accounts(scope);
+        var store = scope.ServiceProvider.GetRequiredService<IUdapUserStore>();
+        const string theirs = "the second person's password";
+
+        // The owner signs up, and before confirming, someone else signs up with the same address.
+        await SignUp(accounts);
+        var (userId, mine) = LinkIn((await _mailbox.Next()).Body);
+        await SignUp(accounts, password: theirs);
+        var (_, latest) = LinkIn((await _mailbox.Next()).Body);
+
+        // The owner's own link is dead, and the newest one does not take the owner's password: the other
+        // person's password is never confirmed by the owner.
+        (await accounts.ConfirmEmailAsync(userId, mine, Password)).ShouldBe(UdapEmailConfirmation.LinkNotValid);
+        (await accounts.ConfirmEmailAsync(userId, latest, Password)).ShouldBe(UdapEmailConfirmation.WrongPassword);
+        (await store.ValidateCredentialsAsync(Email, theirs)).ShouldBeNull();
+        (await store.ValidateCredentialsAsync(Email, Password)).ShouldBeNull();
     }
 
     [Theory]
@@ -185,7 +227,7 @@ public sealed class AccountSignUpTests : IDisposable
 
         await SignUp(accounts);
         var (userId, confirm) = LinkIn((await _mailbox.Next()).Body);
-        await accounts.ConfirmEmailAsync(userId, confirm);
+        await accounts.ConfirmEmailAsync(userId, confirm, Password);
 
         var user = (await users.FindByIdAsync(userId))!;
         await users.SetTwoFactorEnabledAsync(user, true);

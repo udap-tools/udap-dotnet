@@ -7,6 +7,7 @@
 // */
 #endregion
 
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -27,16 +28,41 @@ public class Index : PageModel
         _accounts = accounts;
     }
 
-    public bool Confirmed { get; private set; }
+    [BindProperty(SupportsGet = true)]
+    public string? UserId { get; set; }
 
-    public async Task<IActionResult> OnGet(string? userId, string? token)
+    [BindProperty(SupportsGet = true)]
+    public string? Token { get; set; }
+
+    [BindProperty]
+    [DataType(DataType.Password)]
+    [Display(Name = "Password")]
+    public string? Password { get; set; }
+
+    /// <summary>Null until the form is sent: the page then asks for the password.</summary>
+    public UdapEmailConfirmation? Outcome { get; private set; }
+
+    /// <summary>
+    /// Opening the link changes nothing, so a mail scanner that follows it confirms nothing. The page asks
+    /// for the password the account was created with.
+    /// </summary>
+    public IActionResult OnGet() => _accounts == null ? NotFound() : Page();
+
+    public async Task<IActionResult> OnPost()
     {
         if (_accounts == null)
         {
             return NotFound();
         }
 
-        Confirmed = await _accounts.ConfirmEmailAsync(userId, token, HttpContext.RequestAborted);
+        Outcome = await _accounts.ConfirmEmailAsync(UserId, Token, Password, HttpContext.RequestAborted);
+
+        if (Outcome == UdapEmailConfirmation.WrongPassword)
+        {
+            ModelState.AddModelError(string.Empty, "That is not the password this account was created with.");
+        }
+
+        Password = null;
 
         return Page();
     }

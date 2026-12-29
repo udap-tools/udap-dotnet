@@ -406,6 +406,12 @@ public class UdapAccountSecurityService<TUser> : IUdapAccountSecurityService
         // Keeps the signature counter, which is how a copied passkey is noticed.
         Require(await _users.AddOrUpdatePasskeyAsync(user, result.Passkey), "update the passkey");
 
+        // A passed second step: earlier wrong passwords and codes no longer count against the account.
+        if (_users.SupportsUserLockout && await _users.GetLockoutEnabledAsync(user))
+        {
+            await _users.ResetAccessFailedCountAsync(user);
+        }
+
         var udapUser = await _udapUsers.FindBySubjectAsync(user.Id, httpContext.RequestAborted);
 
         if (udapUser == null)

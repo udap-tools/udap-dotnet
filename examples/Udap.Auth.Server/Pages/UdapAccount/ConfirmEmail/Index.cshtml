@@ -1,4 +1,5 @@
 @page
+@using Udap.UI.AspNetIdentity.Accounts
 @model Udap.Auth.Server.Pages.UdapAccount.ConfirmEmail.Index
 @{
     ViewData["Title"] = "Confirm your email";
@@ -6,7 +7,7 @@
 
 <div class="sc-single">
     <section class="sc-stack" aria-labelledby="confirm-title">
-        @if (Model.Confirmed)
+        @if (Model.Outcome == UdapEmailConfirmation.Confirmed)
         {
             <div class="sc-stack-sm">
                 <h1 id="confirm-title">Your email address is confirmed</h1>
@@ -15,6 +16,31 @@
             <div class="sc-actions">
                 <a class="sc-button" asp-page="/UdapAccount/Login/Index" data-testid="confirm-sign-in">Sign in</a>
             </div>
+        }
+        else if (Model.Outcome != UdapEmailConfirmation.LinkNotValid)
+        {
+            <div class="sc-stack-sm">
+                <h1 id="confirm-title">Confirm your email address</h1>
+                <p class="sc-lede">Enter the password you chose when you created the account.</p>
+            </div>
+
+            <partial name="_Errors" />
+
+            <form method="post" class="sc-login-form" novalidate>
+                <input type="hidden" asp-for="UserId" />
+                <input type="hidden" asp-for="Token" />
+                <div class="sc-field">
+                    <label asp-for="Password"></label>
+                    <input class="sc-input" asp-for="Password" type="password" autocomplete="current-password" autofocus data-testid="confirm-password" />
+                </div>
+                <div class="sc-actions">
+                    <button class="sc-button" data-testid="confirm-submit">Confirm</button>
+                </div>
+            </form>
+            <p class="sc-small">
+                Did not create this account, or forgot the password?
+                <a asp-page="/UdapAccount/Register/Index">Create the account again</a> with this email address and a password of your own.
+            </p>
         }
         else
         {

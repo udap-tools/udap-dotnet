@@ -57,7 +57,10 @@ public class AspNetIdentityUdapUserStore<TUser> : IUdapUserStore
             return null;
         }
 
-        if (lockout)
+        // The same count limits wrong guesses at an authenticator app's codes. With such an app, only a
+        // passed second step clears it: otherwise whoever knows the password could send it again after
+        // every few guesses and never be locked out.
+        if (lockout && !await _users.GetTwoFactorEnabledAsync(user))
         {
             await _users.ResetAccessFailedCountAsync(user);
         }

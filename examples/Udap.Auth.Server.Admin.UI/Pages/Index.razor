@@ -1,0 +1,117 @@
+@page "/"
+@inject IAuthAdminData Data
+
+<PageTitle>Overview - @AuthAdminUI.AppName</PageTitle>
+
+@if (_overview == null)
+{
+    <header class="page-head"><h1>Overview</h1></header>
+    <LoadState What="authorization server's data" Loading="@(_error == null)" Error="@_error" />
+}
+else
+{
+    var problems = _overview.Problems;
+
+    <section class="sg-hero" aria-labelledby="overview-headline" data-testid="overview-health">
+        <h1 id="overview-headline">@Headline(problems.Count)</h1>
+        <p class="sg-hero-sub">
+            The UDAP data of the authorization server: the communities it trusts, their anchors and intermediates,
+            the clients registered with it and its own registrations at upstream identity providers.
+        </p>
+
+        @if (problems.Count > 0)
+        {
+            <ul class="sg-needs">
+                @foreach (var problem in problems)
+                {
+                    <li><span class="sg-dot bad" aria-hidden="true"></span><span>@problem</span></li>
+                }
+                <li><span class="sg-dot" aria-hidden="true"></span><span>The database may be a migration behind the server.</span></li>
+            </ul>
+        }
+    </section>
+
+    <h2>What the server holds</h2>
+    <div class="sg-rows">
+        @foreach (var row in Rows(_overview))
+        {
+            <a class="sg-row" href="@row.Href">
+                <span class="sg-row-name">@row.Name</span>
+                <span class="sg-row-facts">@row.Facts</span>
+                <span class="sg-row-tags">
+                    @if (row.Status != null)
+                    {
+                        <StatusTag Status="@row.Status" Tone="warn" />
+                    }
+                </span>
+            </a>
+        }
+    </div>
+
+    <h2>Where this comes from</h2>
+    <div class="sg-card">
+        <dl class="sg-facts">
+            <dt>Database</dt>
+            <dd>@(_overview.DatabaseName.Length == 0 ? "not named" : _overview.DatabaseName)@(_overview.DatabaseHost.Length == 0 ? null : $" on {_overview.DatabaseHost}")</dd>
+            <dt>Database provider</dt>
+            <dd>@_overview.DatabaseProvider</dd>
+            @if (_about != null)
+            {
+                <dt>Admin tool</dt>
+                <dd>@_about.Version (Udap.Server @_about.UdapVersion)</dd>
+            }
+        </dl>
+    </div>
+}
+
+@code {
+    private Overview? _overview;
+    private About? _about;
+    private string? _error;
+
+    private record Row(string Name, string Facts, string Href, string? Status = null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _overview = await Data.GetOverview();
+            _about = await Data.GetAbout();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+    }
+
+    private static string Headline(int problems) => problems switch
+    {
+        0 => "Nothing needs attention",
+        1 => "One table could not be read",
+        _ => $"{problems} tables could not be read"
+    };
+
+    private static string Number(int? count, string one, string many) =>
+        count is not { } number ? $"{many} not read" : $"{(number == 0 ? "no" : number.ToString("N0"))} {(number == 1 ? one : many)}";
+
+    private static IEnumerable<Row> Rows(Overview overview)
+    {
+        string? NotRead(params int?[] counts) => counts.Any(count => count == null) ? "Not read" : null;
+
+        return
+        [
+            new("Communities",
+                $"{Number(overview.Communities, "community", "communities")}, {Number(overview.Anchors, "anchor", "anchors")}, {Number(overview.Intermediates, "intermediate", "intermediates")}",
+                "CommunityList", NotRead(overview.Communities, overview.Anchors, overview.Intermediates)),
+            new("Registered clients",
+                $"{Number(overview.Clients, "app", "apps")} registered with this server through UDAP",
+                "Clients", NotRead(overview.Clients)),
+            new("Tiered registrations",
+                $"{Number(overview.TieredClients, "registration", "registrations")} of this server at upstream identity providers",
+                "TieredClients", NotRead(overview.TieredClients)),
+            new("Trusted identity services",
+                "The identity services whose ID tokens this server accepts",
+                "TrustedIdentityServices")
+        ];
+    }
+}

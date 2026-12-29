@@ -1,0 +1,16 @@
+@* The app: a host renders this one component, in whatever render mode it uses. *@
+<Router AppAssembly="@typeof(Routes).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Not found - @IdpAdminUI.AppName</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <header class="page-head">
+                <h1>Nothing at this address</h1>
+                <p role="alert">The menu lists every page there is.</p>
+            </header>
+        </LayoutView>
+    </NotFound>
+</Router>

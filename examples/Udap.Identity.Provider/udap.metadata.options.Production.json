@@ -13,9 +13,9 @@
     {
       "Community": "udap://fhirlabs1/",
       "SignedMetadataConfig": {
-        "AuthorizationEndpoint": "https://idp1.securedcontrols.net/connect/authorize",
-        "TokenEndpoint": "https://idp1.securedcontrols.net/connect/token",
-        "RegistrationEndpoint": "https://idp1.securedcontrols.net/connect/register"
+        "AuthorizationEndpoint": "https://kappi.securedcontrols.net/connect/authorize",
+        "TokenEndpoint": "https://kappi.securedcontrols.net/connect/token",
+        "RegistrationEndpoint": "https://kappi.securedcontrols.net/connect/register"
       }
     }
   ]

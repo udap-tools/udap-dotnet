@@ -161,7 +161,7 @@ See the [`examples/`](./examples) folder. Full list below.
 
 | Project | Description |
 |:---|:---|
-| [Udap.Auth.Server.Admin](./examples/Auth.Server.Admin/) | Admin UI for UDAP tables |
+| [Udap.Auth.Server.Admin](./examples/Udap.Auth.Server.Admin/docs/README.md) | Admin UI for the auth server's UDAP tables, behind Identity-Aware Proxy when deployed |
 | [Udap.Pki.Cli](./examples/Udap.Pki.Cli/) | CLI tool for PKI operations |
 | [UdapEd](https://github.com/JoeShook/UdapEd) | UDAP testing and exploration tool *(separate repository)* |
 

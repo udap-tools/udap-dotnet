@@ -7,9 +7,9 @@
 
 <div class="sc-single sc-stack">
     <div class="sc-stack-sm">
-        <h1>SecuredControls Identity</h1>
+        <h1>Kappi</h1>
         <p class="sc-lede">
-            A UDAP identity provider. Authorization servers such as SecuredControls Auth send people here to sign in
+            The SecuredControls identity service, a UDAP identity provider. Authorization servers such as SecuredControls Auth send people here to sign in
             through UDAP Tiered OAuth, and register with it dynamically using their UDAP certificates.
         </p>
     </div>
@@ -36,6 +36,9 @@
         </ul>
         <p class="sc-small sc-muted">
             Version @BuildInfo.Version &middot; Udap.Server @BuildInfo.UdapVersion &middot; Duende IdentityServer @BuildInfo.IdentityServerVersion
+        </p>
+        <p class="sc-small sc-muted" id="platform">
+            @BuildInfo.OperatingSystem &middot; @BuildInfo.Runtime &middot; @BuildInfo.Cryptography &middot; Post-quantum: @BuildInfo.PostQuantumSummary
         </p>
     </section>
 </div>

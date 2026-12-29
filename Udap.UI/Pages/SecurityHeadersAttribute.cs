@@ -7,7 +7,7 @@ using Duende.IdentityServer.Stores;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.DependencyInjection;
-using Udap.Server.Storage;
+using Udap.Server.Storage.Extensions;
 
 namespace Udap.UI.Pages;
 
@@ -27,7 +27,7 @@ public class SecurityHeadersAttribute : ActionFilterAttribute
             foreach (var grant in grants)
             {
                 var client = await clients.FindClientByIdAsync(grant.ClientId, context.HttpContext.RequestAborted);
-                if (client != null && client.ClientSecrets.Any(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME))
+                if (client != null && client.IsUdapClient())
                 {
                     // Only the logo's https origin goes into the CSP: a raw URI could carry ';' or
                     // spaces and add directives of its own. The origin is built from the punycode host

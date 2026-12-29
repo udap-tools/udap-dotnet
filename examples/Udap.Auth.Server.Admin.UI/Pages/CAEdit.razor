@@ -1,0 +1,340 @@
+@page "/CAEdit"
+@page "/CAEdit/{CommunityId:long}"
+@inject IAuthAdminData Data
+@inject NavigationManager Navigation
+@inject TimeProvider Time
+
+<PageTitle>@(_community?.Name ?? "Community") - @AuthAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <p class="page-path"><a href="CommunityList">Communities</a> /</p>
+    <h1>@(_community?.Name ?? "Community")</h1>
+    <p>The anchors and intermediate certificates this community is trusted through.</p>
+</header>
+
+<LoadState What="community" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null && _community == null)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Title="That community is not there any more">
+        It may have been deleted. <a href="CommunityList">Go to the communities</a>
+    </FluentMessageBar>
+}
+else if (_community != null)
+{
+    var now = Time.GetUtcNow();
+    var anchors = _community.Anchors.OrderBy(anchor => anchor.Name).ToList();
+    var intermediates = anchors.SelectMany(anchor => (anchor.Intermediates ?? []).Select(intermediate => (Anchor: anchor, Intermediate: intermediate)))
+        .OrderBy(pair => pair.Intermediate.Name).ToList();
+
+    <div class="sg-section-head" style="margin-top: 0;">
+        <div>
+            <h2>Anchors</h2>
+            <p>The root certificates this community's chains must end at.</p>
+        </div>
+        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="AddAnchor" data-testid="anchor-add">Add anchor</FluentButton>
+    </div>
+    <div class="sg-card sg-table-card" data-testid="anchors">
+        @if (anchors.Count == 0)
+        {
+            <div class="sg-empty">
+                <strong>No anchors yet</strong>
+                <span>Add the community's root certificate. Until there is one, no certificate from this community is trusted.</span>
+            </div>
+        }
+        else
+        {
+            <table class="sg-table stack">
+                <thead>
+                    <tr><th>Name</th><th>Thumbprint</th><th>Certificate name</th><th>Certificate</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var anchor in anchors)
+                    {
+                        <tr @key="anchor.Id" data-testid="anchor-row">
+                            <td data-label="Name">@anchor.Name</td>
+                            <td data-label="Thumbprint" class="mono">@anchor.Thumbprint</td>
+                            <td data-label="Certificate name" class="sg-keep">@anchor.Certificate?.GetNameInfo(X509NameType.SimpleName, false)</td>
+                            <td data-label="Certificate"><StatusTag Status="@AuthAdminUI.Validity(anchor.BeginDate, anchor.EndDate, now)" /></td>
+                            <td data-label="Status"><StatusTag Status="@AuthAdminUI.Enabled(anchor.Enabled)" /></td>
+                            <td class="sg-actions-cell">
+                                <div class="sg-actions">
+                                    <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Edit())"
+                                                  OnClick="@(() => EditAnchor(anchor))" data-testid="anchor-edit">Edit</FluentButton>
+                                    <FluentButton Appearance="ButtonAppearance.Subtle" Class="sg-quiet-danger" IconStart="@(new Icons.Regular.Size16.Delete())"
+                                                  OnClick="@(() => AskDelete(anchor))" data-testid="anchor-delete">Delete</FluentButton>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+
+    <div class="sg-section-head">
+        <div>
+            <h2>Intermediate certificates</h2>
+            <p>Add the intermediate certificates that cannot be resolved from the certificates presented.</p>
+        </div>
+        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="AddIntermediate"
+                      Disabled="@(anchors.Count == 0)" Title="@(anchors.Count == 0 ? "An intermediate chains to an anchor: add the anchor first" : null)"
+                      data-testid="intermediate-add">Add intermediate</FluentButton>
+    </div>
+    <div class="sg-card sg-table-card" data-testid="intermediates">
+        @if (intermediates.Count == 0)
+        {
+            <div class="sg-empty">
+                <strong>No intermediate certificates</strong>
+                <span>None are needed while clients send their whole chain or the intermediates can be fetched.</span>
+            </div>
+        }
+        else
+        {
+            <table class="sg-table stack">
+                <thead>
+                    <tr><th>Name</th><th>Thumbprint</th><th>Certificate name</th><th>Chains to</th><th>Certificate</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var (anchor, intermediate) in intermediates)
+                    {
+                        <tr @key="intermediate.Id" data-testid="intermediate-row">
+                            <td data-label="Name">@intermediate.Name</td>
+                            <td data-label="Thumbprint" class="mono">@intermediate.Thumbprint</td>
+                            <td data-label="Certificate name" class="sg-keep">@intermediate.Certificate?.GetNameInfo(X509NameType.SimpleName, false)</td>
+                            <td data-label="Chains to" class="sg-keep">@(anchor.Certificate?.GetNameInfo(X509NameType.SimpleName, false) ?? anchor.Name)</td>
+                            <td data-label="Certificate"><StatusTag Status="@AuthAdminUI.Validity(intermediate.BeginDate, intermediate.EndDate, now)" /></td>
+                            <td data-label="Status"><StatusTag Status="@AuthAdminUI.Enabled(intermediate.Enabled)" /></td>
+                            <td class="sg-actions-cell">
+                                <div class="sg-actions">
+                                    <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Edit())"
+                                                  OnClick="@(() => EditIntermediate(anchor, intermediate))" data-testid="intermediate-edit">Edit</FluentButton>
+                                    <FluentButton Appearance="ButtonAppearance.Subtle" Class="sg-quiet-danger" IconStart="@(new Icons.Regular.Size16.Delete())"
+                                                  OnClick="@(() => AskDelete(intermediate))" data-testid="intermediate-delete">Delete</FluentButton>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+
+    <CertificateDialog @ref="_dialog" Open="@_dialogOpen" Title="@_dialogTitle" SaveLabel="@_dialogSave" IsNew="@_dialogNew"
+                       Anchors="@(_dialogForIntermediate ? anchors : null)" OnSave="Save" OnCancel="@(() => _dialogOpen = false)" />
+
+    <ConfirmDialog Open="@(_deleteTitle != null)" Title="@(_deleteTitle ?? string.Empty)" Message="@_deleteMessage" ConfirmLabel="@_deleteLabel"
+                   Error="@_deleteError" Busy="@_deleting" OnConfirm="Delete" OnCancel="CloseDelete" />
+}
+
+@code {
+    [Parameter] public long? CommunityId { get; set; }
+
+    private Community? _community;
+    private bool _loading = true;
+    private string? _error;
+
+    private CertificateDialog? _dialog;
+    private bool _dialogOpen;
+    private bool _dialogNew;
+    private bool _dialogForIntermediate;
+    private string _dialogTitle = string.Empty;
+    private string _dialogSave = "Save";
+    private Anchor? _anchorInEdit;
+    private IntermediateCertificate? _intermediateInEdit;
+
+    private string? _deleteTitle;
+    private string _deleteMessage = string.Empty;
+    private string _deleteLabel = "Delete";
+    private string? _deleteError;
+    private bool _deleting;
+    private Func<Task>? _deleteAction;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The address without a community is the old one, reached from the list: go back there.
+        if (CommunityId == null)
+        {
+            Navigation.NavigateTo("CommunityList", replace: true);
+            return;
+        }
+
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        try
+        {
+            _community = (await Data.GetCommunities()).FirstOrDefault(community => community.Id == CommunityId);
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    // The dialog is filled after it has rendered with its new parameters (the anchors an intermediate can chain to).
+    private async Task Show(string title, string save, bool isNew, bool forIntermediate, string? name, bool enabled, X509Certificate2? certificate, long anchorId)
+    {
+        _dialogTitle = title;
+        _dialogSave = save;
+        _dialogNew = isNew;
+        _dialogForIntermediate = forIntermediate;
+        StateHasChanged();
+        await Task.Yield();
+        _dialog?.Load(name, enabled, certificate, anchorId);
+        _dialogOpen = true;
+    }
+
+    private Task AddAnchor()
+    {
+        _anchorInEdit = null;
+        return Show("Add an anchor", "Add anchor", true, false, null, false, null, 0);
+    }
+
+    private Task EditAnchor(Anchor anchor)
+    {
+        _anchorInEdit = anchor;
+        return Show("Edit anchor", "Save changes", false, false, anchor.Name, anchor.Enabled, anchor.Certificate, 0);
+    }
+
+    private Task AddIntermediate()
+    {
+        _intermediateInEdit = null;
+        return Show("Add an intermediate certificate", "Add intermediate", true, true, null, false, null, 0);
+    }
+
+    private Task EditIntermediate(Anchor anchor, IntermediateCertificate intermediate)
+    {
+        _intermediateInEdit = intermediate;
+        return Show("Edit intermediate certificate", "Save changes", false, true, intermediate.Name, intermediate.Enabled, intermediate.Certificate, anchor.Id);
+    }
+
+    // Throws to refuse: the dialog shows the message and stays open.
+    private async Task Save(CertificateDialog.Result result)
+    {
+        if (_community == null || result.Certificate == null)
+        {
+            return;
+        }
+
+        var certificate = result.Certificate;
+
+        if (_dialogForIntermediate)
+        {
+            var existing = _intermediateInEdit;
+            var view = new IntermediateCertificate
+            {
+                Id = existing?.Id ?? 0,
+                AnchorId = existing == null ? result.AnchorId : existing.AnchorId,
+                Name = result.Name,
+                Enabled = result.Enabled,
+                Certificate = certificate,
+                Thumbprint = certificate.Thumbprint,
+                // Always the certificate's own dates, in UTC: the server refuses any other.
+                BeginDate = certificate.NotBefore.ToUniversalTime(),
+                EndDate = certificate.NotAfter.ToUniversalTime()
+            };
+
+            if (existing == null)
+            {
+                await Data.Save(view);
+            }
+            else
+            {
+                await Data.Update(view);
+            }
+        }
+        else
+        {
+            var existing = _anchorInEdit;
+            var view = new Anchor
+            {
+                Id = existing?.Id ?? 0,
+                CommunityId = _community.Id,
+                Community = _community.Name,
+                Name = result.Name,
+                Enabled = result.Enabled,
+                Certificate = certificate,
+                Thumbprint = certificate.Thumbprint,
+                BeginDate = certificate.NotBefore.ToUniversalTime(),
+                EndDate = certificate.NotAfter.ToUniversalTime()
+            };
+
+            if (existing == null)
+            {
+                await Data.Save(view);
+            }
+            else
+            {
+                await Data.Update(view);
+            }
+        }
+
+        _dialogOpen = false;
+        await Load();
+
+        // The dialog called this, not an event of this page: say that the page changed.
+        StateHasChanged();
+    }
+
+    private void AskDelete(Anchor anchor)
+    {
+        var intermediates = anchor.Intermediates?.Count ?? 0;
+
+        _deleteTitle = "Delete this anchor?";
+        _deleteLabel = "Delete anchor";
+        _deleteMessage = $"{anchor.Name} will be removed"
+                         + (intermediates == 0 ? "." : intermediates == 1 ? ", with the intermediate certificate that chains to it." : $", with the {intermediates} intermediate certificates that chain to it.")
+                         + " Certificates that chain to it will no longer be trusted.";
+        _deleteError = null;
+        _deleteAction = () => Data.DeleteAnchor(anchor.Id);
+    }
+
+    private void AskDelete(IntermediateCertificate intermediate)
+    {
+        _deleteTitle = "Delete this intermediate certificate?";
+        _deleteLabel = "Delete intermediate";
+        _deleteMessage = $"{intermediate.Name} will be removed. A chain that needs it and cannot fetch it will no longer validate.";
+        _deleteError = null;
+        _deleteAction = () => Data.DeleteIntermediateCertificate(intermediate.Id);
+    }
+
+    private void CloseDelete()
+    {
+        _deleteTitle = null;
+        _deleteError = null;
+        _deleteAction = null;
+    }
+
+    private async Task Delete()
+    {
+        if (_deleteAction == null)
+        {
+            return;
+        }
+
+        _deleting = true;
+        _deleteError = null;
+        try
+        {
+            await _deleteAction();
+            CloseDelete();
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _deleteError = $"Not deleted: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            _deleting = false;
+        }
+    }
+}

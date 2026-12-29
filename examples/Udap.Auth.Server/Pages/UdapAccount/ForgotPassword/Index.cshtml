@@ -1,0 +1,41 @@
+@page
+@model Udap.Auth.Server.Pages.UdapAccount.ForgotPassword.Index
+@{
+    ViewData["Title"] = "Forgot your password";
+}
+
+<div class="sc-single">
+    <section class="sc-stack" aria-labelledby="forgot-title">
+        @if (Model.Sent)
+        {
+            <div class="sc-stack-sm">
+                <h1 id="forgot-title">Check your email</h1>
+                <p class="sc-lede" data-testid="forgot-sent">
+                    If <strong>@Model.Email</strong> has an account here, we sent it a link to choose a new password.
+                </p>
+            </div>
+            <p>The link works once, for one day. Your authenticator app or passkey stays as it is.</p>
+            <p class="sc-small"><a asp-page="/UdapAccount/Login/Index">Back to sign in</a></p>
+        }
+        else
+        {
+            <div class="sc-stack-sm">
+                <h1 id="forgot-title">Forgot your password?</h1>
+                <p class="sc-lede">Enter the email address you sign in with. We'll send a link to choose a new one.</p>
+            </div>
+
+            <partial name="_Errors" />
+
+            <form method="post" class="sc-login-form" novalidate>
+                <div class="sc-field">
+                    <label asp-for="Email"></label>
+                    <input class="sc-input" asp-for="Email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus data-testid="forgot-email" />
+                </div>
+                <div class="sc-actions">
+                    <button class="sc-button" data-testid="forgot-submit">Send the link</button>
+                    <a class="sc-button sc-button--quiet" asp-page="/UdapAccount/Login/Index">Cancel</a>
+                </div>
+            </form>
+        }
+    </section>
+</div>

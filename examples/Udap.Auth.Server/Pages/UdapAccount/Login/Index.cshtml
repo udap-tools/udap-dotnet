@@ -74,6 +74,38 @@
                 </div>
             </form>
 
+            @if (Model.CanSignUp || Model.CanResetPassword)
+            {
+                <p class="sc-small">
+                    @if (Model.CanResetPassword)
+                    {
+                        <a asp-page="/UdapAccount/ForgotPassword/Index" data-testid="login-forgot">Forgot your password?</a>
+                    }
+                    @if (Model.CanSignUp)
+                    {
+                        @if (Model.CanResetPassword)
+                        {
+                            <text> · </text>
+                        }
+                        <a asp-page="/UdapAccount/Register/Index" data-testid="login-register">Create an account</a>
+                    }
+                </p>
+            }
+
+            @if (Model.PasskeysEnabled)
+            {
+                <form method="post" asp-page-handler="Passkey" class="sc-stack-sm" data-passkey-form>
+                    <p class="sc-divider">or</p>
+                    <input type="hidden" asp-for="Input.ReturnUrl" />
+                    <input type="hidden" asp-for="Credential" data-passkey-credential />
+                    <div class="sc-actions">
+                        <button type="button" class="sc-button sc-button--quiet" data-testid="login-passkey"
+                                data-passkey="get" data-options-url="@Url.Page("Index", "PasskeyOptions")">Sign in with a passkey</button>
+                    </div>
+                    <p class="sc-small" role="status" data-passkey-status></p>
+                </form>
+            }
+
             @if (Model.TestAccounts.Count > 0)
             {
                 <section class="sc-quick" aria-labelledby="quick-title">
@@ -132,3 +164,7 @@
         <partial name="_RequestPanel" model="panel" />
     </aside>
 </div>
+
+@section scripts {
+    <script src="~/js/passkeys.js" asp-append-version="true"></script>
+}

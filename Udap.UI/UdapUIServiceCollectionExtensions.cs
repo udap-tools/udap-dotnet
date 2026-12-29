@@ -40,6 +40,7 @@ public static class UdapUIServiceCollectionExtensions
         services.TryAddTransient<IUdapUserStore, TestUserStoreAdapter>();
         services.TryAddTransient<IUdapLoginService, UdapLoginService>();
         services.TryAddTransient<IUdapExternalLoginService, UdapExternalLoginService>();
+        services.TryAddTransient<IUdapUserIdTokenLoginService, UdapUserIdTokenLoginService>();
         services.TryAddTransient<IUdapLogoutService, UdapLogoutService>();
         services.TryAddTransient<IUdapConsentService, UdapConsentService>();
 

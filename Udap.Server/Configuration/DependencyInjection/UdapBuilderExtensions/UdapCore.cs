@@ -97,6 +97,8 @@ public static  class UdapServiceBuilderExtensionsCore
     {
         builder.Services.AddUdapDbContext<TContext>(storeOptionAction);
         builder.AddUdapClientRegistrationStore<UdapClientRegistrationStore>();
+        // Trusted udap-user-id-token issuers kept in the database, in addition to UserIdTokenOptions.TrustedIssuers.
+        builder.Services.TryAddScoped<IUserIdTokenIssuerStore, UserIdTokenIssuerStore>();
 
         return builder;
     }

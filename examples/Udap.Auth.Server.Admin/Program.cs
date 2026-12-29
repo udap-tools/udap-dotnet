@@ -24,10 +24,8 @@ try
         .Enrich.FromLogContext()
         .ReadFrom.Configuration(ctx.Configuration));
 
-    if (builder.PrepDataBase(args, Log.Logger))
-    {
-        return 0;
-    }
+    // Mount Cloud Secrets: the connection string and the AdminAccess settings, as the auth server does.
+    builder.Configuration.AddJsonFile("/secret/udap_auth_admin_appsettings", true, false);
 
     var app = builder
         .ConfigureServices()

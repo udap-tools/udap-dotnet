@@ -14,6 +14,9 @@ public class TestAccount
     public string Username { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
 
+    /// <summary>The account's assurance level in words, when it has one.</summary>
+    public string? Assurance { get; set; }
+
     public static List<TestAccount> FromTestUsers(IEnumerable<TestUser> users)
     {
         return (users ?? Enumerable.Empty<TestUser>())
@@ -22,6 +25,7 @@ public class TestAccount
             {
                 Username = u.Username,
                 Password = u.Password,
+                Assurance = AssuranceLevels.Describe(AssuranceLevels.Of(u.Claims)),
                 DisplayName = u.Claims?.FirstOrDefault(c => c.Type == JwtClaimTypes.Name)?.Value ?? u.Username
             })
             .ToList();

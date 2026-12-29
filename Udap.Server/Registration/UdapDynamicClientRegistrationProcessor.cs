@@ -10,9 +10,11 @@
 using System.Security.Cryptography.X509Certificates;
 using Duende.IdentityModel;
 using Duende.IdentityServer.Models;
+using Duende.IdentityServer.Stores;
 using Microsoft.Extensions.Logging;
 using Udap.Server.Configuration;
 using Udap.Server.Storage;
+using Udap.Server.Storage.Extensions;
 using Udap.Server.Storage.Stores;
 
 namespace Udap.Server.Registration;
@@ -25,6 +27,7 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
     private readonly IUdapClientRegistrationStore _store;
     private readonly ServerSettings _serverSettings;
     private readonly ILogger<UdapDynamicClientRegistrationProcessor> _logger;
+    private readonly IPersistedGrantStore? _persistedGrantStore;
 
     public UdapDynamicClientRegistrationProcessor(
         IUdapClientRegistrationStore store,
@@ -34,6 +37,20 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
         _store = store;
         _serverSettings = serverSettings;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// With an <see cref="IPersistedGrantStore"/>, cancelling a registration also removes the cancelled client's
+    /// persisted grants (refresh tokens, reference tokens, authorization codes and consent).
+    /// </summary>
+    public UdapDynamicClientRegistrationProcessor(
+        IUdapClientRegistrationStore store,
+        ServerSettings serverSettings,
+        ILogger<UdapDynamicClientRegistrationProcessor> logger,
+        IPersistedGrantStore persistedGrantStore)
+        : this(store, serverSettings, logger)
+    {
+        _persistedGrantStore = persistedGrantStore;
     }
 
     /// <inheritdoc />
@@ -73,36 +90,29 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
             client.Properties[UdapServerConstants.ClientPropertyConstants.Community] = context.CommunityName;
         }
 
-        // Client secrets from certificate chain
-        var clientSecrets = client.ClientSecrets = new List<Secret>();
-
-        if (context.Issuer != null && context.CertificateExpiration.HasValue)
+        // The registration key: the issuer (the certificate's URI SAN) and the community. They are
+        // properties, not secrets: Duende hides expired secrets, and these do not expire.
+        if (context.Issuer != null)
         {
-            clientSecrets.Add(new Secret
-            {
-                Expiration = context.CertificateExpiration.Value,
-                Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME,
-                Value = context.Issuer
-            });
+            client.Properties[UdapServerConstants.ClientPropertyConstants.Issuer] = context.Issuer;
         }
 
         if (context.CommunityId.HasValue)
         {
-            clientSecrets.Add(new Secret
-            {
-                Expiration = context.CertificateExpiration ?? DateTime.UtcNow,
-                Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY,
-                Value = context.CommunityId.Value.ToString()
-            });
+            client.Properties[UdapServerConstants.ClientPropertyConstants.CommunityId] = context.CommunityId.Value.ToString();
         }
+
+        // The only secret is the certificate's thumbprint. The certificate itself is recorded below, in the
+        // store's certificate history: a post-quantum certificate does not fit in a Duende secret value.
+        var clientSecrets = client.ClientSecrets = new List<Secret>();
 
         if (context.ClientCertificate != null)
         {
             clientSecrets.Add(new Secret
             {
-                Type = UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE,
-                Value = Convert.ToBase64String(context.ClientCertificate.Export(X509ContentType.Cert)),
-                Expiration = context.CertificateExpiration
+                Type = UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT,
+                Value = context.ClientCertificate.GetUdapThumbprint(),
+                Expiration = context.ClientCertificate.NotAfter.ToUniversalTime()
             });
         }
 
@@ -128,14 +138,16 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
         // Cancel registration (empty grant types)
         if (client.AllowedGrantTypes.Count == 0)
         {
-            var numberOfClientsRemoved = await _store.CancelRegistration(client, cancellationToken);
+            var cancelled = await _store.CancelRegistrationWithClientIds(client, cancellationToken);
             client.ClientId = "removed";
             context.Client = client;
 
-            if (numberOfClientsRemoved == 0)
+            if (cancelled.Count == 0)
             {
                 return UdapDynamicClientRegistrationProcessorResult.CancellationFailed();
             }
+
+            await RemovePersistedGrants(cancelled.ClientIds, cancellationToken);
 
             return UdapDynamicClientRegistrationProcessorResult.Cancelled();
         }
@@ -154,6 +166,15 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
                     {
                         client.RedirectUris.Add(uri.OriginalString);
                     }
+                }
+            }
+
+            // Already validated like redirect URIs. Stored as sent: IdentityServer compares them exactly.
+            if (document.PostLogoutRedirectUris != null)
+            {
+                foreach (var postLogoutRedirectUri in document.PostLogoutRedirectUris)
+                {
+                    client.PostLogoutRedirectUris.Add(postLogoutRedirectUri);
                 }
             }
         }
@@ -188,10 +209,43 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
         // Persist
         var upsertFlag = await _store.UpsertClient(client, cancellationToken);
 
+        // UpsertClient set client.ClientId to the existing client's when this is a re-registration. A renewed
+        // certificate retires the one before it; a client still on the legacy layout is converted.
+        if (context.ClientCertificate != null)
+        {
+            await _store.RecordClientCertificate(client.ClientId, context.ClientCertificate, (int?)context.CommunityId, cancellationToken);
+        }
+
         _logger.LogInformation(
             upsertFlag ? "Updated client: {ClientId}" : "Created client: {ClientId}",
             client.ClientId);
 
         return UdapDynamicClientRegistrationProcessorResult.Success(upsertFlag);
+    }
+
+    /// <summary>
+    /// Removes the grants stored for cancelled clients (RFC 7592 section 2.3: the server SHOULD invalidate a deleted
+    /// client's grants and tokens). The clients are already gone, so their tokens are refused either way; a
+    /// failure here leaves rows that expire on their own and does not undo the cancellation.
+    /// </summary>
+    private async Task RemovePersistedGrants(IReadOnlyCollection<string> clientIds, CancellationToken cancellationToken)
+    {
+        if (_persistedGrantStore == null || clientIds.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var clientId in clientIds)
+        {
+            try
+            {
+                await _persistedGrantStore.RemoveAllAsync(new PersistedGrantFilter { ClientId = clientId }, cancellationToken);
+                _logger.LogInformation("Removed persisted grants of cancelled client: {ClientId}", clientId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not remove persisted grants of cancelled client: {ClientId}", clientId);
+            }
+        }
     }
 }

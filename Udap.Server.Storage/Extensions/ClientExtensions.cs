@@ -18,8 +18,94 @@ namespace Udap.Server.Storage.Extensions;
 public static class ClientExtensions
 {
     /// <summary>
-    /// Constructs a certificate chain from a Secret collection
-    /// 
+    /// The issuer the client registered with: the <see cref="UdapServerConstants.ClientPropertyConstants.Issuer"/>
+    /// property, or the legacy <see cref="UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME"/> secret.
+    /// Null when the client is not a UDAP client.
+    /// </summary>
+    public static string? GetUdapIssuer(this Client client)
+    {
+        if (client.Properties.TryGetValue(UdapServerConstants.ClientPropertyConstants.Issuer, out var issuer)
+            && !string.IsNullOrEmpty(issuer))
+        {
+            return issuer;
+        }
+
+        // Legacy layout fallback: remove with the legacy secret types.
+        return client.ClientSecrets
+            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
+            ?.Value;
+    }
+
+    /// <summary>
+    /// The id of the community the client registered in: the
+    /// <see cref="UdapServerConstants.ClientPropertyConstants.CommunityId"/> property, or the legacy
+    /// <see cref="UdapServerConstants.SecretTypes.UDAP_COMMUNITY"/> secret. Null when unknown.
+    /// </summary>
+    public static string? GetUdapCommunityId(this Client client)
+    {
+        if (client.Properties.TryGetValue(UdapServerConstants.ClientPropertyConstants.CommunityId, out var communityId)
+            && !string.IsNullOrEmpty(communityId))
+        {
+            return communityId;
+        }
+
+        // Legacy layout fallback: remove with the legacy secret types.
+        return client.ClientSecrets
+            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)
+            ?.Value;
+    }
+
+    /// <summary>
+    /// <c>true</c> when the client was registered through UDAP dynamic client registration: it has a
+    /// registered issuer (see <see cref="GetUdapIssuer(Client)"/>).
+    /// </summary>
+    public static bool IsUdapClient(this Client client)
+    {
+        return client.GetUdapIssuer() != null;
+    }
+
+    /// <summary>
+    /// <c>true</c> when the client still has a secret of the legacy layout
+    /// (<see cref="UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME"/>,
+    /// <see cref="UdapServerConstants.SecretTypes.UDAP_COMMUNITY"/> or
+    /// <see cref="UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE"/>).
+    /// </summary>
+    public static bool HasLegacyUdapSecrets(this Client client)
+    {
+        return client.ClientSecrets.Any(s => IsLegacyUdapSecretType(s.Type));
+    }
+
+    /// <summary>
+    /// Reads the UDAP registration data of <paramref name="client"/>. Pass a client read from the store, not
+    /// the secrets Duende hands a secret validator: those leave out expired secrets.
+    /// </summary>
+    public static UdapClientRegistration ToUdapRegistration(this Client client)
+    {
+        var thumbprintSecret = client.ClientSecrets
+            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT);
+
+        return new UdapClientRegistration(
+            client.ClientId,
+            client.GetUdapIssuer(),
+            int.TryParse(client.GetUdapCommunityId(), out var communityId) ? communityId : null,
+            thumbprintSecret?.Value,
+            thumbprintSecret?.Expiration,
+            client.HasLegacyUdapSecrets());
+    }
+
+    internal static bool IsLegacyUdapSecretType(string? type)
+    {
+        return type is UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME
+            or UdapServerConstants.SecretTypes.UDAP_COMMUNITY
+            or UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE;
+    }
+
+    /// <summary>
+    /// Constructs a certificate chain from a Secret collection.
+    /// Legacy layout only: it reads the community from the
+    /// <see cref="UdapServerConstants.SecretTypes.UDAP_COMMUNITY"/> secret. Prefer
+    /// <see cref="IUdapClientRegistrationStore.GetUdapRegistration"/> and
+    /// <see cref="IUdapClientRegistrationStore.GetCommunityCertificates"/>.
     /// </summary>
     /// <param name="secrets">The secrets</param>
     /// <param name="store"></param>

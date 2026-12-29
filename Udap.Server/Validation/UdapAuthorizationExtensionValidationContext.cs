@@ -35,8 +35,8 @@ public class UdapAuthorizationExtensionValidationContext
     public Dictionary<string, object>? Extensions { get; set; }
 
     /// <summary>
-    /// The community ID the client belongs to (from the client's registered
-    /// UDAP_COMMUNITY secret). Null if unknown.
+    /// The community ID the client belongs to (from the client's registration,
+    /// see <c>ClientExtensions.GetUdapCommunityId</c>). Null if unknown.
     /// </summary>
     public string? CommunityId { get; set; }
 
@@ -47,7 +47,7 @@ public class UdapAuthorizationExtensionValidationContext
     public string? GrantType { get; set; }
 
     /// <summary>
-    /// The SAN URI the client registered with (from the UDAP_SAN_URI_ISS_NAME secret).
+    /// The SAN URI the client registered with (see <c>ClientExtensions.GetUdapIssuer</c>).
     /// Community validators use this to enforce that the purpose_of_use matches
     /// the exchange purpose embedded in the SAN.
     /// </summary>

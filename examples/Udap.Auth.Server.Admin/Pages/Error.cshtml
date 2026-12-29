@@ -8,15 +8,28 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Error</title>
-    <link href="~/css/bootstrap/bootstrap.min.css" rel="stylesheet" />
-    <link href="~/css/site.css" rel="stylesheet" asp-append-version="true" />
+    <style>
+        /* This page stands alone: it is shown when the app itself has failed, so it loads nothing else. */
+        body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.55; color: #16202f; background: #f3f4f8; }
+        header { background: #101b2d; color: #eef2f8; padding: 0.9rem 1.5rem; font-weight: 700; }
+        .content { max-width: 44rem; padding: 2rem 1.5rem; }
+        h1 { font-size: 1.9rem; margin: 0 0 0.25rem; }
+        h2 { font-size: 1.05rem; font-weight: 400; color: #55627a; margin: 0 0 1.5rem; }
+        h3 { font-size: 1rem; margin: 1.5rem 0 0.25rem; }
+        code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; }
+        @@media (prefers-color-scheme: dark) {
+            body { color: #e6ebf4; background: #0b1220; }
+            h2 { color: #9fb0c8; }
+        }
+    </style>
 </head>
 
 <body>
+    <header>UDAP Auth Server Admin</header>
     <div class="main">
-        <div class="content px-4">
-            <h1 class="text-danger">Error.</h1>
-            <h2 class="text-danger">An error occurred while processing your request.</h2>
+        <div class="content">
+            <h1>Something went wrong</h1>
+            <h2>An error occurred while processing your request.</h2>
 
             @if (Model.ShowRequestId)
             {

@@ -32,6 +32,7 @@ The console prints the dashboard login link. The AppHost creates the databases, 
 | Tefca.Proxy.Server | https://udap-tefca-proxy.dev.localhost:7075 | from the dashboard |
 | mTLS.Proxy.Server | https://udap-mtls-proxy.dev.localhost:7057 | from the dashboard |
 | Udap.Auth.Server.Admin | http://udap-auth-admin.dev.localhost:5253 | from the dashboard |
+| Udap.Idp.Admin (read-only, for Udap.Identity.Provider) | http://udap-idp-admin.dev.localhost:5254 | from the dashboard |
 | UdapEd (container) | https://udaped.dev.localhost:7041 | automatically |
 | pgAdmin | http://localhost:5050 | automatically |
 

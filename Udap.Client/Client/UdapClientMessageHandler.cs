@@ -49,7 +49,9 @@ public class HeaderAugmentationHandler : DelegatingHandler
 
 /// <summary>
 /// An HTTP message handler that performs UDAP metadata discovery validation (JWT + trust chain) on responses
-/// before they reach the caller, used internally by <see cref="UdapClient"/>.
+/// before they reach the caller. Tiered OAuth sets it as the backchannel handler of its authentication options.
+/// <see cref="UdapClient"/> does not use it: it validates discovery itself, with the same
+/// <see cref="UdapClientDiscoveryValidator"/>.
 /// </summary>
 public class UdapClientMessageHandler : DelegatingHandler, IUdapClientEvents
 {

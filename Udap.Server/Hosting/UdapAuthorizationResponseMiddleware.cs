@@ -23,6 +23,7 @@ using Udap.Model;
 using Udap.Server.Configuration;
 using Udap.Server.Extensions;
 using Udap.Server.Storage;
+using Udap.Server.Storage.Extensions;
 using Udap.Util.Extensions;
 using static Duende.IdentityModel.OidcConstants;
 
@@ -62,15 +63,15 @@ internal class UdapAuthorizationResponseMiddleware
     /// <summary>
     /// During a Server request to "/authorize", while Server is configured for
     /// <see cref="ServerSettings.ForceStateParamOnAuthorizationCode"/>, and the
-    /// state parameter is missing and client has a <see cref="Duende.IdentityServer.Models.Secret"/>
-    /// of type  <see cref="UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME"/> then return
+    /// state parameter is missing and the client is a UDAP client
+    /// (<see cref="ClientExtensions.IsUdapClient"/>) then return
     ///
     /// Comment regarding missing state.  Requiring in UDAP to encourage CSRF protection.  The client
     /// is already required in section 10.12 of RFC 6749 to implement CSRF.  But
     /// it only says, "Should utilize the "state" request parameter to deliver this value"
     ///
     /// During a redirect response, if a "errorId" parameter is present and the client exists
-    /// as a <see cref="UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME"/> client then
+    /// as a UDAP client then
     /// transform the default Duende error response which would have redirected the client
     /// to a Duende error page to what is expected according to RFC 6749.  The redirect,
     /// is the clients original redirect url and params are error and error_description
@@ -110,9 +111,7 @@ internal class UdapAuthorizationResponseMiddleware
                             requestParams.Get(AuthorizeRequest.ClientId) ?? string.Empty,
                             context.RequestAborted);
 
-                    if (client != null &&
-                        client.ClientSecrets.Any(cs =>
-                            cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME))
+                    if (client != null && client.IsUdapClient())
                     {
                         var requireState = udapServerOptions.EffectiveForceState;
 
@@ -142,9 +141,7 @@ internal class UdapAuthorizationResponseMiddleware
                     var udap = (scopes ?? Array.Empty<string>()).FirstOrDefault(s => s == "udap");
                     var openid = (scopes ?? Array.Empty<string>()).FirstOrDefault(s => s == "openid");
 
-                    if (client != null &&
-                        client.ClientSecrets.Any(cs =>
-                            cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME))
+                    if (client != null && client.IsUdapClient())
                     {
                         if (string.IsNullOrEmpty(udap) || string.IsNullOrEmpty(openid))
                         {
@@ -186,8 +183,7 @@ internal class UdapAuthorizationResponseMiddleware
                             return;
                         }
 
-                        if (client.ClientSecrets.Any(cs =>
-                                cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME))
+                        if (client.IsUdapClient())
                         {
                             await RenderErrorResponse(context, interactionService, errorId, client, requestParams);
                         }

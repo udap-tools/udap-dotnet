@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <!-- This project has no .razor file of its own (the pages are in Udap.Idp.Admin.UI), so the SDK would
+         leave out _framework/blazor.server.js. -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+  </PropertyGroup>
+
+  <!-- The same packages and versions as Udap.Auth.Server.Admin, without its component library: the pages
+       and their FluentUI packages are in Udap.Idp.Admin.UI. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
+    <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- Udap.Server brings the UDAP and IdentityServer contexts; Udap.UI.AspNetIdentity the users' context. -->
+  <ItemGroup Condition="'$(GCPDeploy)' == 'true'">
+    <PackageReference Include="Udap.Server" Version="0.9.*" />
+    <PackageReference Include="Udap.UI.AspNetIdentity" Version="0.9.*" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(GCPDeploy)' == '' OR '$(GCPDeploy)' != 'true' ">
+    <ProjectReference Include="../../Udap.Server/Udap.Server.csproj" />
+    <ProjectReference Include="../../Udap.UI.AspNetIdentity/Udap.UI.AspNetIdentity.csproj" />
+  </ItemGroup>
+
+  <!-- The pages, layout and look. This project is their web host: it adds the access rule and reads the
+       database for them. -->
+  <ItemGroup>
+    <ProjectReference Include="../Udap.Idp.Admin.UI/Udap.Idp.Admin.UI.csproj" />
+  </ItemGroup>
+
+</Project>

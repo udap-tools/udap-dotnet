@@ -1,0 +1,7 @@
+@* A status word in its colour. Tone left out, the word decides (IdpAdminUI.Tone). *@
+<span class="sg-tag @(Tone ?? IdpAdminUI.Tone(Status))">@Status</span>
+
+@code {
+    [Parameter, EditorRequired] public string Status { get; set; } = string.Empty;
+    [Parameter] public string? Tone { get; set; }
+}

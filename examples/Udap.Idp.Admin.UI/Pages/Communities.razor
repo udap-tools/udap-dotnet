@@ -1,0 +1,96 @@
+@page "/Communities"
+@inject IIdpAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Communities - @IdpAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Communities</h1>
+    <p>The communities this identity provider trusts. A client registers with a certificate that chains to one
+        of a community's anchors.</p>
+</header>
+
+<LoadState What="communities" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var now = Time.GetUtcNow().UtcDateTime;
+
+    <div class="sg-rows">
+        @foreach (var community in _communities)
+        {
+            var status = community.Status(now);
+
+            @* One that needs a look opens by itself. *@
+            <details class="sg-item" @key="community.Id" open="@(status is "Expired" or "Expiring")">
+                <summary class="sg-row">
+                    <span class="sg-row-name">@community.Name</span>
+                    <span class="sg-row-facts">
+                        @IdpAdminUI.Count(community.Anchors.Count, "anchor", "anchors"), @IdpAdminUI.Count(community.IntermediateCount, "intermediate", "intermediates")
+                    </span>
+                    <span class="sg-row-tags">
+                        @if (community.Default)
+                        {
+                            <StatusTag Status="Default" Tone="quiet" />
+                        }
+                        <StatusTag Status="@status" />
+                    </span>
+                </summary>
+                <div class="sg-detail">
+                    @if (community.Anchors.Count == 0)
+                    {
+                        <p>This community has no anchor, so no client can register in it.</p>
+                    }
+                    else
+                    {
+                        <div class="sg-scroll">
+                            <table class="sg-table">
+                                <thead>
+                                    <tr><th>Certificate</th><th>Subject</th><th>Valid (UTC)</th><th>Thumbprint</th><th>Status</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var (kind, certificate) in community.Certificates())
+                                    {
+                                        <tr>
+                                            <td>@kind</td>
+                                            <td>@certificate.Name</td>
+                                            <td>@IdpAdminUI.Date(certificate.BeginDate) to @IdpAdminUI.Date(certificate.EndDate)</td>
+                                            <td class="mono">@certificate.Thumbprint</td>
+                                            <td><StatusTag Status="@certificate.Status(now)" /></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </details>
+        }
+        @if (_communities.Count == 0)
+        {
+            <div class="sg-empty">No community is set up, so no client can register.</div>
+        }
+    </div>
+}
+
+@code {
+    private List<TrustCommunity> _communities = [];
+    private bool _loading = true;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _communities = await Data.GetCommunities();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

@@ -14,7 +14,7 @@ output=${2:-artifacts}
 # Keep in step with UdapPackages in Common.props.
 packages=(
   Udap.Model Udap.Util Udap.Common Udap.Metadata.Server Udap.Server Udap.Server.Storage
-  Udap.Client Udap.UI Udap.Smart.Model Udap.Smart.Metadata Udap.CdsHooks.Endpoint
+  Udap.Client Udap.UI Udap.UI.AspNetIdentity Udap.Smart.Model Udap.Smart.Metadata Udap.CdsHooks.Endpoint
   Udap.CdsHooks.Model Udap.Tefca.Model Udap.Tefca.Server Udap.Ssraa.Server
 )
 

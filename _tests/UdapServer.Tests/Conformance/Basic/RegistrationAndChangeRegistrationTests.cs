@@ -239,6 +239,58 @@ public class RegistrationAndChangeRegistrationTests
     }
 
     /// <summary>
+    /// post_logout_redirect_uris (OpenID Connect RP-Initiated Logout 1.0) are stored with the client, and a
+    /// later registration replaces them.
+    /// </summary>
+    [Fact]
+    public async Task RegisterAuthorizationCodeWithPostLogoutRedirectUris()
+    {
+#if NET9_0_OR_GREATER
+        var clientCert = X509CertificateLoader.LoadPkcs12FromFile("CertStore/issued/fhirlabs.net.client.pfx", "udap-test");
+#else
+        var clientCert = new X509Certificate2("CertStore/issued/fhirlabs.net.client.pfx", "udap-test");
+#endif
+
+        async Task<HttpResponseMessage> Register(params string[] postLogoutRedirectUris)
+        {
+            var signedSoftwareStatement = UdapDcrBuilderForAuthorizationCode
+                .Create(clientCert)
+                .WithAudience(UdapAuthServerPipeline.RegistrationEndpoint)
+                .WithExpiration(TimeSpan.FromMinutes(5))
+                .WithJwtId()
+                .WithClientName("mock test")
+                .WithLogoUri("https://avatars.githubusercontent.com/u/77421324?s=48&v=4")
+                .WithTokenEndpointAuthMethod(UdapConstants.RegistrationDocumentValues.TokenEndpointAuthMethodValue)
+                .WithScope("openid")
+                .WithResponseTypes(new List<string> { "code" })
+                .WithRedirectUrls(new List<string> { "https://code_client/callback" })
+                .WithPostLogoutRedirectUris(postLogoutRedirectUris.ToList())
+                .BuildSoftwareStatement();
+
+            var requestBody = new UdapRegisterRequest(signedSoftwareStatement, UdapConstants.UdapVersionsSupportedValue, Array.Empty<string>());
+
+            return await _mockPipeline.BrowserClient.PostAsync(
+                UdapAuthServerPipeline.RegistrationEndpoint,
+                new StringContent(JsonSerializer.Serialize(requestBody), new MediaTypeHeaderValue("application/json")));
+        }
+
+        var regResponse = await Register("https://code_client/signed-out");
+        Assert.True(regResponse.StatusCode == HttpStatusCode.Created, await regResponse.Content.ReadAsStringAsync());
+        var regDocumentResult = await regResponse.Content.ReadFromJsonAsync<UdapDynamicClientRegistrationDocument>();
+        Assert.Equal("https://code_client/signed-out", regDocumentResult!.PostLogoutRedirectUris!.Single());
+        Assert.Equal("https://code_client/signed-out", _mockPipeline.Clients.Single().PostLogoutRedirectUris.Single());
+
+        regResponse = await Register("https://code_client/signed-out-2");
+        Assert.Equal(HttpStatusCode.OK, regResponse.StatusCode);
+        Assert.Equal("https://code_client/signed-out-2", _mockPipeline.Clients.Single().PostLogoutRedirectUris.Single());
+
+        // Held to the redirect URI rules: https, no fragment, no wildcard.
+        regResponse = await Register("http://code_client/signed-out");
+        Assert.Equal(HttpStatusCode.BadRequest, regResponse.StatusCode);
+        Assert.Contains("post_logout_redirect_uris", await regResponse.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
     /// Cancel Authorization Code Registration and leave scope empty
     /// </summary>
     /// <returns></returns>

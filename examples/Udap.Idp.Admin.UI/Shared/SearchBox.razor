@@ -1,0 +1,14 @@
+@* The box above a list that narrows it as the operator types. *@
+<FluentTextInput Value="@Value" ValueChanged="@(value => ValueChanged.InvokeAsync(value ?? string.Empty))" Immediate="true"
+                 TextInputType="TextInputType.Search" Class="page-search" Placeholder="@Placeholder" AriaLabel="@Label">
+    <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+</FluentTextInput>
+
+@code {
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+
+    /// <summary>What a screen reader calls the box: it has no label on the page.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+}

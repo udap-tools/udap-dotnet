@@ -885,10 +885,10 @@ public class TefcaCommunityValidatorTests
             Client = new Client
             {
                 ClientId = "test-client",
-                ClientSecrets =
+                Properties =
                 {
-                    new Secret("urn:oid:2.999#T-TREAT") { Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME },
-                    new Secret("1") { Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY }
+                    { UdapServerConstants.ClientPropertyConstants.Issuer, "urn:oid:2.999#T-TREAT" },
+                    { UdapServerConstants.ClientPropertyConstants.CommunityId, "1" }
                 }
             },
             Secret = new ParsedSecret { Credential = assertion },

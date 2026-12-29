@@ -18,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Shouldly;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Text.Json;
@@ -854,6 +855,204 @@ public class UdapClientTests
         await Assert.ThrowsAsync<HttpRequestException>(
             () => udapClient.RegisterClientCredentialsClient(
                 cert, "system/*.read", null, null));
+    }
+
+    [Fact]
+    public async Task RegisterTieredClient_Success_LogsNoWarning()
+    {
+        var (udapClient, logger) = await BuildRegisteringClient(HttpStatusCode.Created, """{"client_id":"tiered-client"}""");
+
+        var result = await udapClient.RegisterTieredClient(
+            "https://app.example.com/callback", new[] { RegistrationCert() }, "openid");
+
+        result.GetError().ShouldBeNull();
+        logger.Entries.Where(e => e.Level >= LogLevel.Warning).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RegisterTieredClient_ErrorResponse_LogsOneWarningWithError()
+    {
+        var (udapClient, logger) = await BuildRegisteringClient(HttpStatusCode.BadRequest,
+            """{"error":"invalid_client_metadata","error_description":"bad scope"}""");
+
+        var result = await udapClient.RegisterTieredClient(
+            "https://app.example.com/callback", new[] { RegistrationCert() }, "openid");
+
+        result.GetError().ShouldBe("invalid_client_metadata");
+        ShouldHaveOneRegistrationWarning(logger, "Tiered OAuth Client: Unable to register client", "invalid_client_metadata", "bad scope");
+    }
+
+    [Fact]
+    public async Task RegisterAuthCodeClient_Success_LogsNoWarning()
+    {
+        var (udapClient, logger) = await BuildRegisteringClient(HttpStatusCode.Created, """{"client_id":"authcode-client"}""");
+
+        var result = await udapClient.RegisterAuthCodeClient(
+            RegistrationCert(), "openid", "https://example.com/logo.png",
+            new[] { "https://app.example.com/callback" }, null);
+
+        result.GetError().ShouldBeNull();
+        logger.Entries.Where(e => e.Level >= LogLevel.Warning).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RegisterAuthCodeClient_ErrorResponse_LogsOneWarningWithError()
+    {
+        var (udapClient, logger) = await BuildRegisteringClient(HttpStatusCode.BadRequest,
+            """{"error":"invalid_software_statement","error_description":"untrusted certificate"}""");
+
+        var result = await udapClient.RegisterAuthCodeClient(
+            RegistrationCert(), "openid", "https://example.com/logo.png",
+            new[] { "https://app.example.com/callback" }, null);
+
+        result.GetError().ShouldBe("invalid_software_statement");
+        ShouldHaveOneRegistrationWarning(logger, "Unable to register authorization_code client", "invalid_software_statement", "untrusted certificate");
+    }
+
+    [Fact]
+    public async Task RegisterClientCredentialsClient_Success_LogsNoWarning()
+    {
+        var (udapClient, logger) = await BuildRegisteringClient(HttpStatusCode.Created, """{"client_id":"cc-client"}""");
+
+        var result = await udapClient.RegisterClientCredentialsClient(
+            RegistrationCert(), "system/*.read", null, null);
+
+        result.GetError().ShouldBeNull();
+        logger.Entries.Where(e => e.Level >= LogLevel.Warning).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// An error response without an error_description still logs the error code.
+    /// </summary>
+    [Fact]
+    public async Task RegisterClientCredentialsClient_ErrorResponse_LogsOneWarningWithError()
+    {
+        var (udapClient, logger) = await BuildRegisteringClient(HttpStatusCode.BadRequest, """{"error":"invalid_scope"}""");
+
+        var result = await udapClient.RegisterClientCredentialsClient(
+            RegistrationCert(), "system/*.read", null, null);
+
+        result.GetError().ShouldBe("invalid_scope");
+        ShouldHaveOneRegistrationWarning(logger, "Unable to register client_credentials client", "invalid_scope", null);
+    }
+
+    /// <summary>
+    /// Both overloads put the issuer in iss and sub, and the logo in logo_uri.
+    /// The issuer is the certificate's second URI name, so a default pick of the first would also fail.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegisterClientCredentialsClient_IssuerAndLogo_LandInTheirOwnClaims(bool manyCertificates)
+    {
+        const string issuer = "https://fhirlabs.net:7016/fhir/r4";
+        const string logo = "https://example.com/logo.png";
+
+        var (httpClientMock, udapClientDiscoveryValidator, udapClientIOptions, trustAnchorStore) = await BuildClientSupport();
+
+        string? postedBody = null;
+        httpClientMock.SendAsync(Arg.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Post), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                postedBody = await call.Arg<HttpRequestMessage>().Content!.ReadAsStringAsync();
+                return new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("""{"client_id":"cc-client"}""", System.Text.Encoding.UTF8, "application/json")
+                };
+            });
+
+        udapClientIOptions.CurrentValue.Returns(new UdapClientOptions { ClientName = "Test Client" });
+
+        var udapClient = new UdapClient(
+            httpClientMock, udapClientDiscoveryValidator, udapClientIOptions,
+            _serviceProvider.GetRequiredService<ILogger<UdapClient>>());
+
+        (await udapClient.ValidateResource("https://fhirlabs.net/fhir/r4", trustAnchorStore)).IsError.ShouldBeFalse();
+
+        var result = manyCertificates
+            ? await udapClient.RegisterClientCredentialsClient(new[] { RegistrationCert() }, "system/*.read", issuer: issuer, logo: logo)
+            : await udapClient.RegisterClientCredentialsClient(RegistrationCert(), "system/*.read", issuer: issuer, logo: logo);
+
+        result.GetError().ShouldBeNull();
+        postedBody.ShouldNotBeNull();
+
+        using var request = JsonDocument.Parse(postedBody);
+        var softwareStatement = new JsonWebToken(request.RootElement.GetProperty("software_statement").GetString());
+
+        softwareStatement.Issuer.ShouldBe(issuer);
+        softwareStatement.Subject.ShouldBe(issuer);
+        softwareStatement.GetPayloadValue<string>(UdapConstants.RegistrationDocumentValues.LogoUri).ShouldBe(logo);
+    }
+
+    private static X509Certificate2 RegistrationCert() =>
+        new("CertStore/issued/fhirlabs.net.client.pfx", "udap-test");
+
+    /// <summary>
+    /// A UdapClient that has validated the resource and whose registration POST answers with
+    /// <paramref name="registrationResponseJson"/>.  The logger records only what is logged after validation.
+    /// </summary>
+    private async Task<(UdapClient UdapClient, RecordingLogger<UdapClient> Logger)> BuildRegisteringClient(
+        HttpStatusCode statusCode,
+        string registrationResponseJson)
+    {
+        var (httpClientMock, udapClientDiscoveryValidator, udapClientIOptions, trustAnchorStore) = await BuildClientSupport();
+
+        httpClientMock.SendAsync(Arg.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Post), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(registrationResponseJson, System.Text.Encoding.UTF8, "application/json")
+            }));
+
+        udapClientIOptions.CurrentValue.Returns(new UdapClientOptions
+        {
+            ClientName = "Test Client",
+            TieredOAuthClientLogo = "https://example.com/logo.png"
+        });
+
+        var logger = new RecordingLogger<UdapClient>();
+        var udapClient = new UdapClient(httpClientMock, udapClientDiscoveryValidator, udapClientIOptions, logger);
+
+        var disco = await udapClient.ValidateResource("https://fhirlabs.net/fhir/r4", trustAnchorStore);
+        disco.IsError.ShouldBeFalse(disco.Error);
+        logger.Entries.Clear();
+
+        return (udapClient, logger);
+    }
+
+    private static void ShouldHaveOneRegistrationWarning(
+        RecordingLogger<UdapClient> logger,
+        string expectedMessageStart,
+        string expectedError,
+        string? expectedErrorDescription)
+    {
+        var warning = logger.Entries.Where(e => e.Level >= LogLevel.Warning).ShouldHaveSingleItem();
+
+        warning.Level.ShouldBe(LogLevel.Warning);
+        warning.Message.ShouldContain(expectedMessageStart);
+        warning.Message.ShouldContain(expectedError);
+        warning.Properties["Error"].ShouldBe(expectedError);
+        warning.Properties["ErrorDescription"].ShouldBe(expectedErrorDescription);
+        warning.Properties["RegistrationEndpoint"].ShouldNotBeNull();
+        warning.Properties.Keys.ShouldBe(
+            ["RegistrationEndpoint", "Error", "ErrorDescription", "{OriginalFormat}"], ignoreOrder: true);
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message, IReadOnlyDictionary<string, object?> Properties)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var properties = state is IEnumerable<KeyValuePair<string, object?>> pairs
+                ? pairs.ToDictionary(p => p.Key, p => p.Value)
+                : new Dictionary<string, object?>();
+
+            Entries.Add((logLevel, formatter(state, exception), properties));
+        }
     }
 
     [Fact]

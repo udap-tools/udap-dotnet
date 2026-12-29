@@ -1,0 +1,108 @@
+@page "/Grants"
+@inject IIdpAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Grants - @IdpAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Grants</h1>
+    <p>What the identity provider has stored on a user's behalf: consents, authorization codes, refresh tokens
+        and reference tokens. The tokens themselves stay in the database.</p>
+</header>
+
+<LoadState What="grants" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var now = Time.GetUtcNow().UtcDateTime;
+    var shown = _grants.Items.Where(Matches).ToList();
+
+    @if (_grants.Truncated)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false">
+            Showing the newest @_grants.Items.Count of @_grants.Total grants.
+        </FluentMessageBar>
+    }
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Type, client or subject" Label="Search grants" />
+        <span class="page-count">@(shown.Count == _grants.Items.Count ? IdpAdminUI.Count(_grants.Total, "grant", "grants") : $"{shown.Count} of {_grants.Items.Count}")</span>
+    </div>
+
+    @if (shown.Count == 0)
+    {
+        <div class="sg-rows">
+            <div class="sg-empty">@(_grants.Items.Count == 0 ? "Nothing is stored. Grants appear when a user signs in for a client." : "No grant matches that search.")</div>
+        </div>
+    }
+    else
+    {
+        <div class="sg-grid">
+            <FluentDataGrid Items="@shown.AsQueryable()" Pagination="@_pagination" ResizableColumns="false" MultiLine="true" TGridItem="Grant"
+                            GridTemplateColumns="10rem minmax(11rem, 1.2fr) minmax(11rem, 1.2fr) 10.5rem 10.5rem 7.5rem">
+                <TemplateColumn Title="Type" Sortable="true" SortBy="@ByType">
+                    @TypeName(context.Type)
+                    @if (!string.IsNullOrEmpty(context.Description))
+                    {
+                        <span class="sg-row-under">@context.Description</span>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="Client" Sortable="true" SortBy="@ByClient"><span class="mono">@context.ClientId</span></TemplateColumn>
+                <TemplateColumn Title="Subject"><span class="mono">@(context.SubjectId ?? "none")</span></TemplateColumn>
+                <TemplateColumn Title="Created (UTC)" Sortable="true" SortBy="@ByCreated">@IdpAdminUI.Utc(context.Created)</TemplateColumn>
+                <TemplateColumn Title="Expires (UTC)">@(context.Expires == null ? "Never" : IdpAdminUI.Utc(context.Expires))</TemplateColumn>
+                <TemplateColumn Title="Status"><StatusTag Status="@context.Status(now)" /></TemplateColumn>
+            </FluentDataGrid>
+            @if (shown.Count > _pagination.ItemsPerPage)
+            {
+                <FluentPaginator State="@_pagination" />
+            }
+        </div>
+    }
+}
+
+@code {
+    private static readonly GridSort<Grant> ByType = GridSort<Grant>.ByAscending(g => g.Type);
+    private static readonly GridSort<Grant> ByClient = GridSort<Grant>.ByAscending(g => g.ClientId);
+    private static readonly GridSort<Grant> ByCreated = GridSort<Grant>.ByDescending(g => g.Created);
+
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 25 };
+    private Listing<Grant> _grants = new();
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _grants = await Data.GetGrants();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    // IdentityServer's names for what it stores, in words.
+    private static string TypeName(string type) => type switch
+    {
+        "user_consent" => "Consent",
+        "authorization_code" => "Authorization code",
+        "refresh_token" => "Refresh token",
+        "reference_token" => "Reference token",
+        "device_code" => "Device code",
+        "backchannel_authentication_request" => "Backchannel request",
+        _ => type
+    };
+
+    private bool Matches(Grant grant) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(grant.Type) || Contains(TypeName(grant.Type)) || Contains(grant.ClientId) || Contains(grant.SubjectId) || Contains(grant.Description);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

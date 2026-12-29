@@ -1,0 +1,7 @@
+@* A status word in its colour. Tone left out, the word decides (AuthAdminUI.Tone). *@
+<span class="sg-tag @(Tone ?? AuthAdminUI.Tone(Status))">@Status</span>
+
+@code {
+    [Parameter, EditorRequired] public string Status { get; set; } = string.Empty;
+    [Parameter] public string? Tone { get; set; }
+}

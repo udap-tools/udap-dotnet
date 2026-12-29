@@ -42,6 +42,7 @@
     <ProjectReference Include="..\..\Udap.Model\Udap.Model.csproj" />
     <ProjectReference Include="..\..\Udap.Server\Udap.Server.csproj" />
     <ProjectReference Include="..\..\Udap.Util\Udap.Util.csproj" />
+    <ProjectReference Include="..\..\Udap.UI.AspNetIdentity\Udap.UI.AspNetIdentity.csproj" />
   </ItemGroup>
 
   <ItemGroup>

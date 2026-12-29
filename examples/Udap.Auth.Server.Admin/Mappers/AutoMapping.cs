@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Udap.Common.Models;
 using Udap.Util.Extensions;
+using ViewModel = Udap.Auth.Server.Admin.UI.ViewModel;
 
 namespace Udap.Auth.Server.Admin.Mappers;
 
@@ -81,6 +82,7 @@ public static class ModelMapper
         return new ViewModel.IntermediateCertificate
         {
             Id = model.Id,
+            AnchorId = model.AnchorId,
             Enabled = model.Enabled,
             Name = model.Name,
             Certificate = !string.IsNullOrEmpty(model.Certificate)
@@ -97,6 +99,7 @@ public static class ModelMapper
         return new Intermediate
         {
             Id = vm.Id,
+            AnchorId = vm.AnchorId,
             Enabled = vm.Enabled,
             Name = vm.Name ?? string.Empty,
             Certificate = vm.Certificate?.ToPemFormat() ?? string.Empty,

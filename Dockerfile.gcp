@@ -51,6 +51,7 @@ COPY ["Udap.Metadata.Server/Udap.Metadata.Server.csproj", "Udap.Metadata.Server/
 COPY ["Udap.Server/Udap.Server.csproj", "Udap.Server/"]
 COPY ["Udap.Server.Storage/Udap.Server.Storage.csproj", "Udap.Server.Storage/"]
 COPY ["Udap.UI/Udap.UI.csproj", "Udap.UI/"]
+COPY ["Udap.UI.AspNetIdentity/Udap.UI.AspNetIdentity.csproj", "Udap.UI.AspNetIdentity/"]
 COPY ["Udap.Smart.Model/Udap.Smart.Model.csproj", "Udap.Smart.Model/"]
 COPY ["Udap.Smart.Metadata/Udap.Smart.Metadata.csproj", "Udap.Smart.Metadata/"]
 COPY ["Udap.CdsHooks.Model/Udap.CdsHooks.Model.csproj", "Udap.CdsHooks.Model/"]
@@ -77,6 +78,7 @@ COPY ["migrations/UdapDb.Postgres/UdapDb.Postgres.csproj", "migrations/UdapDb.Po
 # -- Tests --
 COPY ["_tests/Udap.Common.Tests/Udap.Common.Tests.csproj", "_tests/Udap.Common.Tests/"]
 COPY ["_tests/Udap.Support.Tests/Udap.Support.Tests.csproj", "_tests/Udap.Support.Tests/"]
+COPY ["_tests/Udap.Auth.Server.Admin.Tests/Udap.Auth.Server.Admin.Tests.csproj", "_tests/Udap.Auth.Server.Admin.Tests/"]
 COPY ["_tests/Udap.PKI.Generator/Udap.PKI.Generator.csproj", "_tests/Udap.PKI.Generator/"]
 COPY ["_tests/UdapServer.Tests/UdapServer.Tests.csproj", "_tests/UdapServer.Tests/"]
 COPY ["_tests/UdapMetadata.Tests/UdapMetadata.Tests.csproj", "_tests/UdapMetadata.Tests/"]

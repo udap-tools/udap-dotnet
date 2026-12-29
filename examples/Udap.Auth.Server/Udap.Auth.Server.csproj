@@ -28,13 +28,13 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
     <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
-    <PackageReference Include="OpenTelemetry" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Exporter.Console" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.Console" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.SqlClient" Version="1.22.0" />
     <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageReference Include="Serilog.Enrichers.Thread" Version="4.0.0" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
@@ -46,6 +46,7 @@
     <PackageReference Include="Udap.Ssraa.Server" Version="0.9.*" />
     <PackageReference Include="Udap.Tefca.Server" Version="0.9.*" />
     <PackageReference Include="Udap.UI" Version="0.9.*" />
+    <PackageReference Include="Udap.UI.AspNetIdentity" Version="0.9.*" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(GCPDeploy)' == '' OR '$(GCPDeploy)' != 'true' ">
@@ -54,6 +55,7 @@
     <ProjectReference Include="../../Udap.Ssraa.Server/Udap.Ssraa.Server.csproj" />
     <ProjectReference Include="../../Udap.Tefca.Server/Udap.Tefca.Server.csproj" />
     <ProjectReference Include="../../Udap.UI/Udap.UI.csproj" />
+    <ProjectReference Include="../../Udap.UI.AspNetIdentity/Udap.UI.AspNetIdentity.csproj" />
   </ItemGroup>
 
   <ItemGroup>

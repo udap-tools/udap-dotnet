@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- The admin tool's pages, layout and look, with no server in them: a web host (Udap.Idp.Admin) or a
+       Blazor Hybrid host supplies the data through IIdpAdminData. Keep EF Core, ASP.NET Core Identity and
+       anything that needs an HttpContext out of this project. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <SupportedPlatform Include="browser" />
+  </ItemGroup>
+
+  <!-- Components.Web is what FluentUI itself builds on. Named here to hold it at the same servicing release
+       as the rest of the repo: FluentUI asks only for an older one. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
+    <PackageReference Include="Microsoft.FluentUI.AspNetCore.Components" Version="5.1.0" />
+    <PackageReference Include="Microsoft.FluentUI.AspNetCore.Components.Icons" Version="5.1.0" />
+  </ItemGroup>
+
+</Project>

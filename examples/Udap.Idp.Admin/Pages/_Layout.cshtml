@@ -1,0 +1,29 @@
+@using Microsoft.AspNetCore.Components.Web
+@using Udap.Idp.Admin.UI
+@namespace Udap.Idp.Admin.Pages
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="~/" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="alternate icon" href="favicon.ico" />
+    @* Everything is served by this app: no font or script comes from another site. *@
+    <link href="_content/Microsoft.FluentUI.AspNetCore.Components/css/reboot.css" rel="stylesheet" />
+    @* The components' own styles: this app's bundle brings in FluentUI's. *@
+    <link href="Udap.Idp.Admin.styles.css" rel="stylesheet" />
+    <link href="_content/Udap.Idp.Admin.UI/css/look.css" rel="stylesheet" />
+    @* Before the first paint: the saved light or dark choice, so a dark page does not flash white. *@
+    <script src="_content/Udap.Idp.Admin.UI/js/theme-preload.js"></script>
+    <component type="typeof(HeadOutlet)" render-mode="ServerPrerendered" />
+</head>
+@* reboot.css above is the only page-wide style FluentUI gives this app: no-fuib-style turns its other one away. *@
+<body data-theme-color="@IdpAdminUI.AccentColor" no-fuib-style>
+    @RenderBody()
+
+    <script src="_framework/blazor.server.js"></script>
+</body>
+</html>

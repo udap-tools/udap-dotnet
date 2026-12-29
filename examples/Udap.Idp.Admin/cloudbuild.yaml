@@ -1,0 +1,46 @@
+# Submit the examples folder, one up from here, not this folder: the pages are the sibling project
+# Udap.Idp.Admin.UI, and the image needs both. From this folder:
+#   gcloud builds submit --config cloudbuild.yaml --substitutions TAG_NAME=<version> ..
+# examples/.gcloudignore uploads these two projects and nothing else from the examples.
+steps:
+# Build the container image
+- name: 'gcr.io/cloud-builders/docker'
+  args: [ 'build', '-t', 'us-west1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/udap.idp.admin:$TAG_NAME', '--build-arg', 'TAG_NAME=$TAG_NAME', '--file', './Udap.Idp.Admin/Dockerfile.gcp', '.' ]
+
+# See:: https://cloud.google.com/build/docs/deploying-builds/deploy-cloud-run
+# Push the container image to Artifact Registry
+- name: 'gcr.io/cloud-builders/docker'
+  args: ['push', 'us-west1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/udap.idp.admin:$TAG_NAME']
+
+# Deploy container image to Cloud Run.
+#
+# The service is private: --iap puts Identity-Aware Proxy on the service itself, run.app URL included, and
+# --no-allow-unauthenticated leaves roles/run.invoker to the principals granted it (the IAP service agent).
+# Every deploy sets both again, so a deploy cannot leave the service open. The app checks IAP's signed header
+# again itself; its AdminAccess settings (audience, allowed emails) and the database connection string come
+# from the mounted secret. Same network, subnet and egress as the identity provider: it reads the same database.
+# One instance: a Blazor Server circuit lives in the memory of the instance that started it.
+- name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+  entrypoint: gcloud
+  args: [
+  'run', 'deploy', 'udap-idp-admin',
+  '--region', 'us-west1',
+  '--image', 'us-west1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/udap.idp.admin:$TAG_NAME',
+  '--max-instances', '1',
+  '--concurrency', '20',
+  '--set-env-vars', 'GCLOUD_PROJECT=true,GCPDeploy=true,ASPNETCORE_FORWARDEDHEADERS_ENABLED=true',
+  '--network', 'default',
+  '--subnet', 'udap-auth-direct',
+  '--vpc-egress', 'all-traffic',
+  '--ingress', 'all',
+  '--no-allow-unauthenticated',
+  '--iap',
+  '--set-secrets', '/secret/udap_idp_admin_appsettings=udap_idp_admin_appsettings:latest'
+  ]
+
+images:
+- 'us-west1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/udap.idp.admin:$TAG_NAME'
+
+# Cloud Logging, so gcloud builds submit can stream the log with roles/logging.viewer (deploy-examples.yml).
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Udap.UI.Services;
 
 namespace Udap.Identity.Provider.Pages.ExternalLogin;
 
@@ -15,7 +16,7 @@ namespace Udap.Identity.Provider.Pages.ExternalLogin;
 [SecurityHeaders]
 public class Callback : PageModel
 {
-    private readonly TestUserStore _users;
+    private readonly IUdapUserStore _users;
     private readonly IIdentityServerInteractionService _interaction;
     private readonly ILogger<Callback> _logger;
     private readonly IEventService _events;
@@ -24,10 +25,10 @@ public class Callback : PageModel
         IIdentityServerInteractionService interaction,
         IEventService events,
         ILogger<Callback> logger,
-        TestUserStore users = null)
+        IUdapUserStore users)
     {
-        // this is where you would plug in your own custom identity management library (e.g. ASP.NET Identity)
-        _users = users ?? throw new Exception("Please call 'AddTestUsers(TestUsers.Users)' on the IIdentityServerBuilder in Startup or remove the TestUserStore from the AccountController.");
+        // ASP.NET Core Identity, registered by AddUdapAspNetIdentity in HostingExtensions.
+        _users = users;
 
         _interaction = interaction;
         _logger = logger;
@@ -64,7 +65,7 @@ public class Callback : PageModel
         var providerUserId = userIdClaim.Value;
 
         // find external user
-        var user = _users.FindByExternalProvider(provider, providerUserId);
+        var user = await _users.FindByExternalProviderAsync(provider, providerUserId, HttpContext.RequestAborted);
         if (user == null)
         {
             // this might be where you might initiate a custom workflow for user registration
@@ -74,7 +75,7 @@ public class Callback : PageModel
             // remove the user id claim so we don't include it as an extra claim if/when we provision the user
             var claims = externalUser.Claims.ToList();
             claims.Remove(userIdClaim);
-            user = _users.AutoProvisionUser(provider, providerUserId, claims.ToList());
+            user = await _users.AutoProvisionAsync(provider, providerUserId, claims, HttpContext.RequestAborted);
         }
 
         // this allows us to collect any additional claims or properties

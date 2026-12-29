@@ -1,0 +1,217 @@
+@page
+@model Udap.Auth.Server.Pages.UdapAccount.Security.Index
+@{
+    ViewData["Title"] = "Sign-in security";
+    var mustSetUp = Model.SigningIn && !Model.Status.HasSecondStep;
+}
+
+<div class="sc-single">
+    <section class="sc-stack" aria-labelledby="security-title">
+        <div class="sc-stack-sm">
+            <h1 id="security-title">@(mustSetUp ? "Add a second step" : "Sign-in security")</h1>
+            <p class="sc-lede">
+                @if (mustSetUp)
+                {
+                    <text>Your password is right. This server also asks for a second step, so a stolen password is not enough. Set one up to finish signing in.</text>
+                }
+                else
+                {
+                    <text>The second step of your sign-in: something you have, on top of the password you know.</text>
+                }
+            </p>
+        </div>
+
+        <partial name="_Errors" />
+
+        @if (Model.Notice != null)
+        {
+            <div class="sc-alert" role="status" data-testid="security-notice"><strong>@Model.Notice</strong></div>
+        }
+
+        @if (Model.NewRecoveryCodes is { Count: > 0 } codes)
+        {
+            <section class="sc-panel sc-stack-sm" aria-labelledby="codes-title" data-testid="security-new-codes">
+                <h2 id="codes-title" class="sc-panel-title">Save your recovery codes now</h2>
+                <p>
+                    If you lose your phone or passkey, one of these codes gets you in. Each works once.
+                    They are shown this one time: print them or keep them in a password manager.
+                </p>
+                <ul role="list" class="sc-codes">
+                    @foreach (var code in codes)
+                    {
+                        <li>@code</li>
+                    }
+                </ul>
+            </section>
+        }
+
+        @if (Model.SigningIn && Model.CanFinish)
+        {
+            <form method="post" asp-page-handler="Finish" class="sc-actions">
+                <input type="hidden" asp-for="ReturnUrl" />
+                <button class="sc-button" data-testid="security-finish">@(Model.NewRecoveryCodes is { Count: > 0 } ? "I saved them. Finish signing in" : "Finish signing in")</button>
+            </form>
+        }
+
+        @if (Model.Status.Exempt)
+        {
+            <div class="sc-alert" role="note">
+                <strong>This account has no second step</strong>
+                It is a shared test account, or it signs in through an identity provider. Its sign-in can't be changed here.
+            </div>
+        }
+        else if (!Model.CanChange)
+        {
+            <div class="sc-alert" role="note">
+                <strong>Sign in again to change these</strong>
+                You signed in a while ago. To add or remove a second step, confirm it's you first.
+                <div class="sc-actions">
+                    <a class="sc-button sc-button--quiet" asp-page="/UdapAccount/Login/Index" asp-route-returnUrl="@Url.Page("Index")">Sign in again</a>
+                </div>
+            </div>
+        }
+
+        @if (!Model.Status.Exempt)
+        {
+            <section class="sc-panel sc-stack-sm" aria-labelledby="passkeys-title">
+                <h2 id="passkeys-title" class="sc-panel-title">Passkeys</h2>
+                <p class="sc-small sc-muted">
+                    A passkey lives on your phone, computer or security key and is unlocked by your fingerprint, face or PIN.
+                    It can't be guessed or typed into a fake site.
+                </p>
+
+                @if (Model.Status.Passkeys.Count == 0)
+                {
+                    <p data-testid="security-no-passkeys">You have no passkeys.</p>
+                }
+                else
+                {
+                    <ul role="list" class="sc-rows" data-testid="security-passkeys">
+                        @foreach (var passkey in Model.Status.Passkeys)
+                        {
+                            <li>
+                                <div>
+                                    <strong>@passkey.Name</strong>
+                                    <span class="sc-small sc-muted">Added @passkey.CreatedAt.ToString("d MMM yyyy") · @(passkey.Synced ? "synced between your devices" : "on one device")</span>
+                                </div>
+                                @if (Model.CanChange)
+                                {
+                                    <details class="sc-disclosure">
+                                        <summary>Change</summary>
+                                        <form method="post" class="sc-login-form">
+                                            <input type="hidden" asp-for="ReturnUrl" />
+                                            <input type="hidden" name="PasskeyId" value="@passkey.Id" />
+                                            <div class="sc-field">
+                                                <label for="name-@passkey.Id">Name</label>
+                                                <input class="sc-input" id="name-@passkey.Id" name="PasskeyName" value="@passkey.Name" maxlength="64" />
+                                            </div>
+                                            <div class="sc-actions">
+                                                <button class="sc-button sc-button--quiet" asp-page-handler="RenamePasskey">Rename</button>
+                                                <button class="sc-button sc-button--quiet" asp-page-handler="RemovePasskey">Remove this passkey</button>
+                                            </div>
+                                        </form>
+                                    </details>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+
+                @if (Model.CanChange)
+                {
+                    <form method="post" asp-page-handler="Passkey" class="sc-login-form" data-passkey-form>
+                        <input type="hidden" asp-for="ReturnUrl" />
+                        <input type="hidden" asp-for="Credential" data-passkey-credential />
+                        <div class="sc-field">
+                            <label asp-for="PasskeyName">Name for the new passkey</label>
+                            <input class="sc-input" asp-for="PasskeyName" maxlength="64" placeholder="My phone" data-testid="security-passkey-name" />
+                        </div>
+                        <div class="sc-actions">
+                            <button type="button" class="sc-button" data-testid="security-add-passkey"
+                                    data-passkey="create" data-options-url="@Url.Page("Index", "PasskeyOptions")">Add a passkey</button>
+                        </div>
+                        <p class="sc-small" role="status" data-passkey-status></p>
+                    </form>
+                }
+            </section>
+
+            <section class="sc-panel sc-stack-sm" aria-labelledby="authenticator-title">
+                <h2 id="authenticator-title" class="sc-panel-title">Authenticator app</h2>
+
+                @if (Model.Status.HasAuthenticator)
+                {
+                    <p data-testid="security-authenticator-on">An authenticator app is set up. It gives you a six-digit code each time you sign in.</p>
+                    @if (Model.CanChange)
+                    {
+                        <form method="post" asp-page-handler="RemoveAuthenticator" class="sc-actions">
+                            <input type="hidden" asp-for="ReturnUrl" />
+                            <button class="sc-button sc-button--quiet" data-testid="security-remove-authenticator">Remove the authenticator app</button>
+                        </form>
+                    }
+                }
+                else if (Model.Authenticator is { } setup)
+                {
+                    <p class="sc-small sc-muted">
+                        An app on your phone that shows a new six-digit code every 30 seconds, such as Google Authenticator,
+                        Microsoft Authenticator, or a password manager.
+                    </p>
+                    <ol class="sc-steps">
+                        <li>
+                            <strong>Scan this code with the app.</strong>
+                            <div class="sc-qr" data-testid="security-qr">@Html.Raw(setup.QrCodeSvg)</div>
+                            <details class="sc-disclosure">
+                                <summary>Can't scan it? Type this key into the app</summary>
+                                <p><code class="sc-key" data-testid="security-authenticator-key">@setup.Key</code></p>
+                            </details>
+                        </li>
+                        <li>
+                            <strong>Enter the code the app shows.</strong>
+                            <form method="post" asp-page-handler="Authenticator" class="sc-login-form" novalidate>
+                                <input type="hidden" asp-for="ReturnUrl" />
+                                <div class="sc-field">
+                                    <label asp-for="Code">Six-digit code</label>
+                                    <input class="sc-input" asp-for="Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" data-testid="security-authenticator-code" />
+                                </div>
+                                <div class="sc-actions">
+                                    <button class="sc-button" data-testid="security-authenticator-confirm">Turn on</button>
+                                </div>
+                            </form>
+                        </li>
+                    </ol>
+                }
+                else
+                {
+                    <p>No authenticator app is set up.</p>
+                }
+            </section>
+
+            @if (Model.Status.HasSecondStep)
+            {
+                <section class="sc-panel sc-stack-sm" aria-labelledby="recovery-title">
+                    <h2 id="recovery-title" class="sc-panel-title">Recovery codes</h2>
+                    <p data-testid="security-codes-left">
+                        You have <strong>@Model.Status.RecoveryCodesLeft</strong> unused recovery @(Model.Status.RecoveryCodesLeft == 1 ? "code" : "codes").
+                        Each one signs you in once if you lose your phone or passkey.
+                    </p>
+                    @if (Model.CanChange)
+                    {
+                        <form method="post" asp-page-handler="RecoveryCodes" class="sc-actions">
+                            <input type="hidden" asp-for="ReturnUrl" />
+                            <button class="sc-button sc-button--quiet" data-testid="security-new-codes-button">Make new codes</button>
+                        </form>
+                        <p class="sc-small sc-muted">Making new codes stops the old ones working.</p>
+                    }
+                </section>
+            }
+        }
+
+        @if (!Model.SigningIn)
+        {
+            <p class="sc-small"><a href="~/">Back to start</a></p>
+        }
+    </section>
+</div>
+
+@section scripts {
+    <script src="~/js/passkeys.js" asp-append-version="true"></script>
+}

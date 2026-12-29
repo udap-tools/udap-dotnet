@@ -54,6 +54,33 @@ public static class EcdsaSigningAlgorithm
     }
 }
 
+public static class MlDsaSigningAlgorithm
+{
+    /// <summary>The ML-DSA JWS algorithms, for a validator's list of algorithms an ML-DSA key may sign with.</summary>
+    public static readonly string[] All =
+    [
+        UdapConstants.SupportedAlgorithm.MLDSA44,
+        UdapConstants.SupportedAlgorithm.MLDSA65,
+        UdapConstants.SupportedAlgorithm.MLDSA87
+    ];
+
+    /// <summary>
+    /// Returns the JWS algorithm of the certificate's ML-DSA key (ML-DSA-44, ML-DSA-65 or ML-DSA-87), or null
+    /// when the certificate's key is not ML-DSA. An ML-DSA key signs with exactly one algorithm, its parameter
+    /// set, which the public key's algorithm identifier names (FIPS 204, RFC 9881).
+    /// </summary>
+    public static string? ForCertificate(X509Certificate2 certificate)
+    {
+        return certificate.PublicKey.Oid.Value switch
+        {
+            "2.16.840.1.101.3.4.3.17" => UdapConstants.SupportedAlgorithm.MLDSA44,
+            "2.16.840.1.101.3.4.3.18" => UdapConstants.SupportedAlgorithm.MLDSA65,
+            "2.16.840.1.101.3.4.3.19" => UdapConstants.SupportedAlgorithm.MLDSA87,
+            _ => null
+        };
+    }
+}
+
 public class SignedSoftwareStatementBuilder<T> where T : class, ISoftwareStatementSerializer
 {
     private readonly List<X509Certificate2> _certificates;
@@ -101,9 +128,20 @@ public class SignedSoftwareStatementBuilder<T> where T : class, ISoftwareStateme
         var endCertificate = _certificates.First();
 
         //
+        // An ML-DSA key signs with its own parameter set and nothing else, so the key decides the algorithm
+        // whatever was asked for (callers default to RS256). Signing needs a platform with ML-DSA: on Linux,
+        // OpenSSL 3.5 or newer.
+        //
+        var mlDsaAlgorithm = MlDsaSigningAlgorithm.ForCertificate(endCertificate);
+
+        if (mlDsaAlgorithm != null)
+        {
+            algorithm = mlDsaAlgorithm;
+        }
+        //
         // Short circuit to ECDSA
         //
-        if (endCertificate.GetECDsaPublicKey() != null)
+        else if (endCertificate.GetECDsaPublicKey() != null)
         {
             return BuildECDSA(algorithm);
         }

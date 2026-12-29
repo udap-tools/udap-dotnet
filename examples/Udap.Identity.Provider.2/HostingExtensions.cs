@@ -18,6 +18,7 @@ using Udap.Common;
 using Udap.Identity.Provider;
 using Udap.Server.Configuration;
 using Udap.Server.Storage.DbContexts;
+using Udap.UI.AspNetIdentity;
 
 namespace Udap.Idp;
 
@@ -142,9 +143,18 @@ internal static class HostingExtensions
 
         identityServer
             .AddResourceStore<ResourceStore>()
-            .AddClientStore<ClientStore>()
-            //TODO remove
-            .AddTestUsers(TestUsers.Users);
+            .AddClientStore<ClientStore>();
+
+        // The users sign in against ASP.NET Core Identity, kept in the same database (AspNetUsers...).
+        // TestUsers seeds the two demo users at startup; see ConfigurePipeline.
+        builder.Services.AddUdapAspNetIdentity(b =>
+            _ = provider switch
+            {
+                "Sqlite" => b.UseSqlite(connectionString),
+                "SqlServer" => b.UseSqlServer(connectionString),
+                "Pgsql" => b.UseNpgsql(connectionString),
+                _ => throw new Exception($"Unsupported provider: {provider}")
+            });
 
 
         //
@@ -225,7 +235,10 @@ internal static class HostingExtensions
         // uncomment if you want to add a UI
         app.UseAuthorization();
         app.MapRazorPages().RequireAuthorization();
-        
+
+        app.Services.SeedUdapTestUsersAsync(TestUsers.Users,
+            createTablesIfMissing: app.Configuration.GetValue("provider", "SqlServer") == "Sqlite").GetAwaiter().GetResult();
+
         return app;
     }
 }

@@ -634,8 +634,14 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
 
             if (document.GetError() != null)
             {
-                Logger.LogWarning("Error: {Error}, Description: {Description}", document.GetError(), document.GetErrorDescription());
-                await base.HandleChallengeAsync(properties);
+                Logger.LogWarning(
+                    "Tiered OAuth: registration at IdP {Idp} failed. Error: {Error}, Description: {Description}",
+                    idp, document.GetError(), document.GetErrorDescription());
+
+                // No client_id to use with this IdP, so there is nothing to send the user on to it with.
+                await RejectWithInvalidIdp(
+                    properties,
+                    $"Registration at the identity provider failed: {document.GetError()}: {document.GetErrorDescription()}");
                 return;
             }
 
@@ -672,6 +678,65 @@ public class TieredOAuthAuthenticationHandler : OAuthHandler<TieredOAuthAuthenti
     }
 
     private const string IdPBaseUrlItem = "idp_base_url";
+
+    /// <summary>The <c>invalid_idp</c> extension error code of UDAP Tiered OAuth.</summary>
+    private const string InvalidIdpError = "invalid_idp";
+
+    private const int MaxErrorDetailLength = 300;
+
+    /// <summary>
+    /// Rejects the client app's authorization request with <c>invalid_idp</c>, as SSRAA allows when the data holder
+    /// "does not have and cannot obtain a client_id to use with the IdP". The error goes to the client's
+    /// redirect_uri as in RFC 6749 section 4.1.2.1, so the app can try another IdP or sign in without Tiered OAuth.
+    /// The redirect_uri and state are taken from IdentityServer's validated authorization context; without one the
+    /// answer is a 400 and nothing is redirected.
+    /// </summary>
+    private async Task RejectWithInvalidIdp(AuthenticationProperties properties, string detail)
+    {
+        if (detail.Length > MaxErrorDetailLength)
+        {
+            detail = detail[..MaxErrorDetailLength];
+        }
+
+        var description = $"The requested identity provider cannot be used to sign in to this system. {detail}";
+
+        var interactionService = Context.RequestServices.GetService<IIdentityServerInteractionService>();
+        var authorizationContext = interactionService == null
+            ? null
+            : await interactionService.GetAuthorizationContextAsync(properties.Items["returnUrl"], Context.RequestAborted);
+
+        if (authorizationContext == null || string.IsNullOrEmpty(authorizationContext.RedirectUri))
+        {
+            Response.StatusCode = StatusCodes.Status400BadRequest;
+            await Response.WriteAsJsonAsync(new Dictionary<string, string>
+            {
+                [OidcConstants.AuthorizeResponse.Error] = InvalidIdpError,
+                [OidcConstants.AuthorizeResponse.ErrorDescription] = description
+            }, Context.RequestAborted);
+            return;
+        }
+
+        var parameters = new Dictionary<string, string?>
+        {
+            [OidcConstants.AuthorizeResponse.Error] = InvalidIdpError,
+            [OidcConstants.AuthorizeResponse.ErrorDescription] = description
+        };
+
+        var state = authorizationContext.Parameters[OidcConstants.AuthorizeRequest.State];
+        if (!string.IsNullOrEmpty(state))
+        {
+            parameters[OidcConstants.AuthorizeResponse.State] = state;
+        }
+
+        var useFragment = string.Equals(
+            authorizationContext.Parameters[OidcConstants.AuthorizeRequest.ResponseMode],
+            OidcConstants.ResponseModes.Fragment,
+            StringComparison.Ordinal);
+
+        Response.Redirect(useFragment
+            ? authorizationContext.RedirectUri + "#" + QueryHelpers.AddQueryString(string.Empty, parameters).TrimStart('?')
+            : QueryHelpers.AddQueryString(authorizationContext.RedirectUri, parameters));
+    }
 
     /// <summary>
     /// The registration named by the protected state: by client_id and IdP base URL, or by client_id alone for a

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/JoeShook/udap-dotnet</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Authors>Joseph Shook</Authors>
+    <Copyright>Copyright © Joseph.Shook@Surescripts.com 2026</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+    <PackageIcon>UDAP_Ecosystem_Gears 48X48.jpg</PackageIcon>
+    <PackageTags>UDAP;FHIR;HL7;Identity</PackageTags>
+    <Description>ASP.NET Core Identity user store for the Udap.UI sign-in pages. Package is a part of the UDAP reference implementation for .NET.</Description>
+
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+
+    <!-- First released as 0.9.38, later than the baseline in Common.props. -->
+    <PackageValidationBaselineVersion>0.9.38</PackageValidationBaselineVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.405">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Udap.UI\Udap.UI.csproj" />
+    <None Include="docs\README.md" Pack="true" PackagePath="\" />
+    <None Include="../artwork/UDAP_Ecosystem_Gears 48X48.jpg" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

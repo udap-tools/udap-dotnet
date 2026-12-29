@@ -29,9 +29,35 @@ public interface IUdapDbAdminContext : IDisposable
     DbSet<TieredClient> TieredClients { get; set; }
 
     /// <summary>
+    /// The certificates registered clients have used: one row per certificate, history kept.
+    /// The default implementation, for a context written before this member existed, is the context's
+    /// <see cref="DbContext.Set{TEntity}()"/>; such a context still has to map <see cref="ClientCertificate"/>
+    /// (<c>ConfigureUdapContext</c> does).
+    /// </summary>
+    DbSet<ClientCertificate> ClientCertificates
+    {
+        get => this is DbContext context
+            ? context.Set<ClientCertificate>()
+            : throw new NotSupportedException($"{GetType().Name} does not provide {nameof(ClientCertificates)}.");
+        set => throw new NotSupportedException($"{GetType().Name} does not provide {nameof(ClientCertificates)}.");
+    }
+
+    /// <summary>
     /// Saves the changes.
     /// </summary>
     /// <returns></returns>
+    /// <summary>
+    /// The identity services whose ID tokens are accepted (udap-user-id-token). Implemented by default over
+    /// <see cref="DbContext.Set{TEntity}()"/>, so contexts written before it was added keep compiling.
+    /// </summary>
+    DbSet<UserIdTokenIssuer> UserIdTokenIssuers
+    {
+        get => this is DbContext context
+            ? context.Set<UserIdTokenIssuer>()
+            : throw new NotSupportedException($"{GetType().Name} does not provide {nameof(UserIdTokenIssuers)}.");
+        set => throw new NotSupportedException($"{GetType().Name} does not provide {nameof(UserIdTokenIssuers)}.");
+    }
+
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }
 
@@ -43,6 +69,18 @@ public interface IUdapDbContext : IDisposable
     DbSet<Community> Communities { get; set; }
     DbSet<Certification> Certifications { get; set; }
     DbSet<TieredClient> TieredClients { get; set; }
+
+    /// <summary>
+    /// The identity services whose ID tokens are accepted (udap-user-id-token). Implemented by default over
+    /// <see cref="DbContext.Set{TEntity}()"/>, so contexts written before it was added keep compiling.
+    /// </summary>
+    DbSet<UserIdTokenIssuer> UserIdTokenIssuers
+    {
+        get => this is DbContext context
+            ? context.Set<UserIdTokenIssuer>()
+            : throw new NotSupportedException($"{GetType().Name} does not provide {nameof(UserIdTokenIssuers)}.");
+        set => throw new NotSupportedException($"{GetType().Name} does not provide {nameof(UserIdTokenIssuers)}.");
+    }
 }
 
 public class UdapDbContext : UdapDbContext<UdapDbContext>
@@ -77,6 +115,8 @@ public class UdapDbContext<TContext> : DbContext, IUdapDbAdminContext, IUdapDbCo
     public DbSet<Community> Communities { get; set; } = null!;
     public DbSet<Certification> Certifications { get; set; } = null!;
     public DbSet<TieredClient> TieredClients { get; set; } = null!;
+    public DbSet<ClientCertificate> ClientCertificates { get; set; } = null!;
+    public DbSet<UserIdTokenIssuer> UserIdTokenIssuers { get; set; } = null!;
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; } = null!;
 
     public UdapDbContext(DbContextOptions<TContext> options, bool migrateClientTables = false) : base(options)

@@ -1409,6 +1409,59 @@ public class TieredOauthTests
         Assert.StartsWith("/connect/authorize/callback?", schemeCallbackResult.Headers.Location!.OriginalString);
     }
 
+    /// <summary>
+    /// The IdP refuses the data holder's registration (here: its logo cannot be fetched). The data holder has no
+    /// client_id to use with the IdP, so it answers the client app with invalid_idp at its redirect_uri instead of
+    /// sending the user on to the IdP. Once the cause is fixed, the next sign-in registers and proceeds.
+    /// </summary>
+    [Fact]
+    public async Task Tiered_OAuth_IdP_Rejects_Registration_Returns_invalid_idp_To_Client()
+    {
+        BuildUdapAuthorizationServer();
+        BuildUdapIdentityProvider1();
+
+        var resultDocument = await RegisterClientWithAuthServer();
+        _mockAuthorServerPipeline.RemoveSessionCookie();
+        _mockAuthorServerPipeline.RemoveLoginCookie();
+        var clientId = resultDocument!.ClientId!;
+
+        var dynamicIdp = _mockAuthorServerPipeline.ApplicationServices.GetRequiredService<DynamicIdp>();
+        dynamicIdp.Name = _mockIdPPipeline.BaseUrl;
+
+        var store = _mockAuthorServerPipeline.Resolve<Udap.Server.Storage.Stores.IUdapClientRegistrationStore>();
+        var udapClientOptions = _mockAuthorServerPipeline.Resolve<IOptionsMonitor<UdapClientOptions>>().CurrentValue;
+        var goodLogo = udapClientOptions.TieredOAuthClientLogo;
+        udapClientOptions.TieredOAuthClientLogo = "https://server/no_such_logo.png";
+
+        var challengeUrl = await BuildTieredChallengeUrl(clientId);
+        var clientState = QueryHelpers.ParseQuery(
+                QueryHelpers.ParseQuery(new Uri(challengeUrl).Query)["returnUrl"].ToString())
+            ["state"].ToString();
+
+        _mockAuthorServerPipeline.BrowserClient.AllowAutoRedirect = false;
+        _mockAuthorServerPipeline.BrowserClient.AllowCookies = true;
+        var challenge = await _mockAuthorServerPipeline.BrowserClient.GetAsync(challengeUrl);
+
+        Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
+        Assert.StartsWith("https://code_client/callback?", challenge.Headers.Location!.AbsoluteUri);
+        var errorParams = QueryHelpers.ParseQuery(challenge.Headers.Location.Query);
+        Assert.Equal("invalid_idp", errorParams["error"].ToString());
+        Assert.Equal(clientState, errorParams["state"].ToString());
+        Assert.Contains("invalid_client_metadata", errorParams["error_description"].ToString());
+        Assert.DoesNotContain(errorParams, p => p.Key == "code");
+
+        Assert.DoesNotContain(_mockIdPPipeline.Clients, c => c.ClientName == "AuthServer Client");
+        Assert.Null(await store.FindTieredClientByIdPBaseUrl("https://idpserver"));
+
+        // With the logo reachable again, the next sign-in registers with the IdP and goes on to it.
+        udapClientOptions.TieredOAuthClientLogo = goodLogo;
+        challengeUrl = await BuildTieredChallengeUrl(clientId);
+        await RunTieredChallengeToCodeCallback(challengeUrl);
+
+        Assert.Single(_mockIdPPipeline.Clients, c => c.ClientName == "AuthServer Client");
+        Assert.True((await store.FindTieredClientByIdPBaseUrl("https://idpserver"))!.Enabled);
+    }
+
     /// <summary>The data holder's external login challenge URL for an authorize request naming https://idpserver.</summary>
     private async Task<string> BuildTieredChallengeUrl(string clientId)
     {

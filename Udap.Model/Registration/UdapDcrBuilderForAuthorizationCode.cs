@@ -231,6 +231,16 @@ public class UdapDcrBuilderForAuthorizationCode
         return this;
     }
 
+    /// <summary>
+    /// Where the authorization server may send the browser after an RP-initiated logout
+    /// (<c>post_logout_redirect_uris</c>, OpenID Connect RP-Initiated Logout 1.0).
+    /// </summary>
+    public UdapDcrBuilderForAuthorizationCode WithPostLogoutRedirectUris(ICollection<string>? postLogoutRedirectUris)
+    {
+        _document.PostLogoutRedirectUris = postLogoutRedirectUris;
+        return this;
+    }
+
     public UdapDcrBuilderForAuthorizationCode WithLogoUri(string logoUri)
     {
         _ = new Uri(logoUri);

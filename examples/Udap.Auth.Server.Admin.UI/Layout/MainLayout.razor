@@ -1,0 +1,175 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ICurrentAdmin CurrentAdmin
+@inject IAuthAdminData Data
+@inject NavigationManager Navigation
+@inject IThemeService ThemeService
+
+<div class="app">
+    <header class="app-header">
+        @* Phone-width screens only (look.css): the menu is closed until this opens it over the page. *@
+        <button type="button" class="app-menu-button" aria-label="Menu" aria-expanded="@(_menuOpen ? "true" : "false")"
+                @onclick="@(() => _menuOpen = !_menuOpen)">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
+            </svg>
+        </button>
+        <a class="app-brand" href="" aria-label="@AuthAdminUI.AppName, overview">
+            <SecuredControlsMark />
+            <span class="app-wordmark">UDAP Auth<span class="app-wide"> Server</span> Admin</span>
+        </a>
+        <span class="app-spacer"></span>
+        @if (_adminLoaded)
+        {
+            @if (_admin != null)
+            {
+                <span class="app-who" title="Signed in as @_admin">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Person())" />
+                    <span class="app-who-name">@_admin</span>
+                </span>
+            }
+            else
+            {
+                <span class="app-who open" title="This host lets anyone who can reach it use the tool">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.LockOpen())" />
+                    <span class="app-who-name">No sign-in</span>
+                </span>
+            }
+        }
+        <div class="app-about-anchor">
+            <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="ToggleAbout" data-testid="about-menu"
+                          Title="About this server" aria-expanded="@(_aboutOpen ? "true" : "false")"
+                          IconStart="@(new Icons.Regular.Size20.Info())" />
+            @if (_aboutOpen)
+            {
+                <button type="button" class="app-about-backdrop" aria-label="Close" @onclick="@(() => _aboutOpen = false)"></button>
+                <div class="app-about" data-testid="about-panel">
+                    <h2>About this server</h2>
+                    @if (_about == null)
+                    {
+                        <p>@(_aboutError ?? "Reading...")</p>
+                    }
+                    else
+                    {
+                        var mlDsa = _about.MlDsaSupported ? "Available" : "Not available on this host";
+
+                        <dl class="sg-facts">
+                            <dt>Admin tool</dt><dd data-testid="about-version">@_about.Version</dd>
+                            <dt>Udap.Server</dt><dd>@_about.UdapVersion</dd>
+                            <dt>Started</dt><dd>@_about.Started.ToString("yyyy-MM-dd HH:mm") UTC</dd>
+                            <dt>Operating system</dt><dd>@_about.OperatingSystem</dd>
+                            <dt>Runtime</dt><dd>@_about.Runtime</dd>
+                            <dt>Cryptography</dt><dd>@_about.Cryptography</dd>
+                            <dt>ML-DSA</dt><dd><StatusTag Status="@mlDsa" /></dd>
+                        </dl>
+                    }
+                </div>
+            }
+        </div>
+        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="ToggleTheme" data-testid="theme-toggle"
+                      Title="@(_dark ? "Switch to light mode" : "Switch to dark mode")"
+                      IconStart="@(_dark ? new Icons.Regular.Size20.WeatherSunny() : (Icon)new Icons.Regular.Size20.WeatherMoon())" />
+    </header>
+
+    <div class="app-body">
+        <nav class="app-nav @(_menuOpen ? "open" : null)" aria-label="Pages">
+            <ul>
+                @foreach (var item in Items)
+                {
+                    <li>
+                        <NavLink href="@item.Href" Match="@item.Match">
+                            <FluentIcon Value="@item.Icon" />
+                            @item.Title
+                        </NavLink>
+                    </li>
+                }
+            </ul>
+        </nav>
+        <button type="button" class="app-nav-backdrop" aria-label="Close the menu" @onclick="@(() => _menuOpen = false)"></button>
+
+        <main class="app-main">
+            <div class="app-frame">
+                @Body
+            </div>
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong on this page.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">x</span>
+</div>
+
+<FluentProviders />
+
+@code {
+    private record NavItem(string Title, string Href, Icon Icon, NavLinkMatch Match = NavLinkMatch.Prefix);
+
+    // One line per page: add a page's entry here.
+    private static readonly NavItem[] Items =
+    [
+        new("Overview", "", new Icons.Regular.Size20.Home(), NavLinkMatch.All),
+        new("Communities", "CommunityList", new Icons.Regular.Size20.ShieldCheckmark()),
+        new("Registered clients", "Clients", new Icons.Regular.Size20.Apps()),
+        new("Tiered registrations", "TieredClients", new Icons.Regular.Size20.Link()),
+        new("Trusted identity services", "TrustedIdentityServices", new Icons.Regular.Size20.Key())
+    ];
+
+    private bool _dark;
+    private bool _menuOpen;
+    private bool _adminLoaded;
+    private string? _admin;
+    private bool _aboutOpen;
+    private About? _about;
+    private string? _aboutError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        _admin = await CurrentAdmin.GetNameAsync();
+        _adminLoaded = true;
+    }
+
+    // The browser holds the choice, and decides it when none has been made; it can be asked once the page is live.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && await ThemeService.IsDarkModeAsync())
+        {
+            _dark = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleTheme() => _dark = await ThemeService.SwitchThemeAsync();
+
+    private async Task ToggleAbout()
+    {
+        _aboutOpen = !_aboutOpen;
+
+        if (_aboutOpen && _about == null)
+        {
+            try
+            {
+                _about = await Data.GetAbout();
+            }
+            catch (Exception ex)
+            {
+                _aboutError = ex.GetBaseException().Message;
+            }
+        }
+    }
+
+    // Choosing a page closes the phone-width menu and the information panel.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (_menuOpen || _aboutOpen)
+        {
+            _menuOpen = false;
+            _aboutOpen = false;
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

@@ -1,0 +1,84 @@
+@page "/"
+@inject IIdpAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Overview - @IdpAdminUI.AppName</PageTitle>
+
+@if (_overview == null)
+{
+    <header class="page-head"><h1>Overview</h1></header>
+    <LoadState What="identity provider's data" Loading="@(_error == null)" Error="@_error" />
+}
+else
+{
+    var summary = OverviewSummary.From(_overview, Time.GetUtcNow().UtcDateTime);
+
+    <section class="sg-hero" aria-labelledby="overview-headline">
+        <h1 id="overview-headline">@summary.Headline</h1>
+        <p class="sg-hero-sub">@summary.Inventory</p>
+
+        @if (summary.Needs.Count > 0)
+        {
+            <ul class="sg-needs">
+                @foreach (var need in summary.Needs)
+                {
+                    <li>
+                        <span class="sg-dot @need.Tone" aria-hidden="true"></span>
+                        @if (need.Href.Length == 0)
+                        {
+                            <span>@need.Text</span>
+                        }
+                        else
+                        {
+                            <a href="@need.Href">@need.Text</a>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <h2>What Kappi holds</h2>
+    <div class="sg-rows">
+        @foreach (var row in summary.Rows)
+        {
+            <a class="sg-row" href="@row.Href">
+                <span class="sg-row-name">@row.Name</span>
+                <span class="sg-row-facts">@row.Facts</span>
+                <span class="sg-row-tags"><StatusTag Status="@row.Status" Tone="@row.Tone" /></span>
+            </a>
+        }
+    </div>
+
+    <h2>Where this comes from</h2>
+    <div class="sg-card">
+        <dl class="sg-facts">
+            <dt>Database</dt>
+            <dd>@(_overview.DatabaseName.Length == 0 ? "not named" : _overview.DatabaseName)@(_overview.DatabaseHost.Length == 0 ? null : $" on {_overview.DatabaseHost}")</dd>
+            <dt>Database provider</dt>
+            <dd>@_overview.DatabaseProvider</dd>
+            @foreach (var fact in _overview.Server)
+            {
+                <dt>@fact.Key</dt>
+                <dd>@fact.Value</dd>
+            }
+        </dl>
+    </div>
+}
+
+@code {
+    private Overview? _overview;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _overview = await Data.GetOverview();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+    }
+}

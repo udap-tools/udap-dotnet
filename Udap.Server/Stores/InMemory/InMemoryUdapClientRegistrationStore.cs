@@ -7,6 +7,8 @@
 // */
 #endregion
 
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Duende.IdentityServer.Models;
 using Udap.Common;
@@ -15,6 +17,7 @@ using Udap.Server.Storage;
 using Udap.Server.Storage.Extensions;
 using Udap.Server.Storage.Stores;
 using Udap.Util.Extensions;
+using ClientCertificate = Udap.Server.Storage.Entities.ClientCertificate;
 using ParsedSecret = Udap.Common.Models.ParsedSecret;
 
 namespace Udap.Server.Stores.InMemory;
@@ -26,6 +29,11 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
     private readonly object _upsertLock = new();
     private readonly IEnumerable<Community> _communities;
     private readonly IEnumerable<Intermediate> _intermediateCertificates;
+
+    // The store is registered scoped while the client list is a singleton, so the certificate history is
+    // kept per client list: every store instance over the same list sees the same history.
+    private static readonly ConditionalWeakTable<List<Duende.IdentityServer.Models.Client>, List<ClientCertificate>> Histories = new();
+    private readonly List<ClientCertificate> _clientCertificates;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryUdapClientRegistrationStore"/> class.
@@ -39,6 +47,7 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
         IEnumerable<Community> communities)
     {
         _clients = clients;
+        _clientCertificates = Histories.GetValue(clients, _ => []);
         _communities = communities;
         _tieredClients = tieredClients;
         _intermediateCertificates = _communities
@@ -65,7 +74,43 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
 
     public Task<Duende.IdentityServer.Models.Client?> GetClient(Duende.IdentityServer.Models.Client client, CancellationToken token = default)
     {
-        throw new NotImplementedException();
+        return Task.FromResult(_clients.FirstOrDefault(c => c.ClientId == client.ClientId));
+    }
+
+    /// <inheritdoc />
+    public Task<UdapClientRegistration?> GetUdapRegistration(string clientId, CancellationToken token = default)
+    {
+        lock (_clientCertificates)
+        {
+            return Task.FromResult(_clients.FirstOrDefault(c => c.ClientId == clientId)?.ToUdapRegistration());
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> RecordClientCertificate(string clientId, X509Certificate2 certificate, int? communityId, CancellationToken token = default)
+    {
+        using var activity = Tracing.StoreActivitySource.StartActivity();
+        activity?.SetTag(Tracing.Properties.ClientId, clientId);
+
+        lock (_clientCertificates)
+        {
+            var client = _clients.FirstOrDefault(c => c.ClientId == clientId);
+
+            return Task.FromResult(client != null && ApplyLayout(client, certificate, communityId, DateTime.UtcNow));
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyCollection<ClientCertificate>> GetClientCertificates(string clientId, CancellationToken token = default)
+    {
+        lock (_clientCertificates)
+        {
+            return Task.FromResult<IReadOnlyCollection<ClientCertificate>>(_clientCertificates
+                .Where(c => c.ClientId == clientId)
+                .OrderByDescending(c => c.IsCurrent)
+                .ThenByDescending(c => c.Id)
+                .ToList());
+        }
     }
 
 
@@ -83,72 +128,30 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
         using var activity = Tracing.StoreActivitySource.StartActivity();
         activity?.SetTag(Tracing.Properties.ClientId, client.ClientId);
 
-        var iss = client.ClientSecrets.SingleOrDefault(i =>
-            i.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
-            ?.Value;
-
-        var community = client.ClientSecrets
-            .SingleOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)
-            ?.Value;
+        var iss = client.GetUdapIssuer();
+        var community = client.GetUdapCommunityId();
 
         client.Properties.TryGetValue(UdapServerConstants.ClientPropertyConstants.Organization, out var org);
         client.Properties.TryGetValue(UdapServerConstants.ClientPropertyConstants.DataHolder, out var dataHolder);
-        
+
         // FirstOrDefault, like the EF store: an existing duplicate must not make every later registration throw.
-        var existingClient = _clients.FirstOrDefault(c =>
-            // ISS
-            c.ClientSecrets.Any(cs =>
-                cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME && 
-                cs.Value == iss) &&
-            // Community
-            c.ClientSecrets.Any(cs =>
-                cs.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY &&
-                cs.Value == community) &&
-            c.Properties.Any(p => p.Key == UdapServerConstants.ClientPropertyConstants.Organization && p.Value == org) &&
-            c.Properties.Any(p => p.Key == UdapServerConstants.ClientPropertyConstants.DataHolder && p.Value == dataHolder));
+        var existingClient = _clients.FirstOrDefault(c => MatchesRegistration(c, iss, community, org, dataHolder));
 
         if (existingClient != null)
         {
             client.ClientId = existingClient.ClientId;
             existingClient.AllowedScopes = client.AllowedScopes;
             existingClient.RedirectUris = client.RedirectUris;
+            existingClient.PostLogoutRedirectUris = client.PostLogoutRedirectUris;
             existingClient.AllowedGrantTypes = client.AllowedGrantTypes;
             existingClient.AllowOfflineAccess = client.AllowOfflineAccess;
             existingClient.RequirePkce = client.RequirePkce;
             existingClient.RequireDPoP = client.RequireDPoP;
 
-            var newCertSecret = client.ClientSecrets
-                .FirstOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE);
-            if (newCertSecret != null)
-            {
-                var existingCertSecret = existingClient.ClientSecrets
-                    .FirstOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE);
-                if (existingCertSecret != null)
-                {
-                    existingCertSecret.Value = newCertSecret.Value;
-                    existingCertSecret.Expiration = newCertSecret.Expiration;
-                }
-                else
-                {
-                    existingClient.ClientSecrets.Add(newCertSecret);
-                }
-            }
-
-            // Re-registration with a renewed certificate: roll the UDAP identity secrets forward
-            // to the new certificate's expiration (see UdapClientRegistrationStore.UpsertClient).
-            var newIdentityExpiration = client.ClientSecrets
-                .FirstOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
-                ?.Expiration;
-
-            if (newIdentityExpiration.HasValue)
-            {
-                foreach (var identitySecret in existingClient.ClientSecrets.Where(cs =>
-                             cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME ||
-                             cs.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY))
-                {
-                    identitySecret.Expiration = newIdentityExpiration;
-                }
-            }
+            // A client found by its legacy secrets gets the properties new registrations are keyed by. Its
+            // secrets are left to RecordClientCertificate (see UdapClientRegistrationStore.UpsertClient).
+            EnsureProperty(existingClient, UdapServerConstants.ClientPropertyConstants.Issuer, iss);
+            EnsureProperty(existingClient, UdapServerConstants.ClientPropertyConstants.CommunityId, community);
 
             //TODO update Certifications
             //TODO update others?
@@ -235,32 +238,21 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
             .FirstOrDefault());
     }
 
-    public Task<int> CancelRegistration(Duende.IdentityServer.Models.Client client, CancellationToken token = default)
+    public async Task<int> CancelRegistration(Duende.IdentityServer.Models.Client client, CancellationToken token = default)
     {
+        return (await CancelRegistrationWithClientIds(client, token)).Count;
+    }
 
-        var iss = client.ClientSecrets
-            .SingleOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
-            ?.Value;
-
-        var community = client.ClientSecrets
-            .SingleOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)
-            ?.Value;
+    public Task<CancelledRegistrations> CancelRegistrationWithClientIds(Duende.IdentityServer.Models.Client client, CancellationToken token = default)
+    {
+        var iss = client.GetUdapIssuer();
+        var community = client.GetUdapCommunityId();
 
         client.Properties.TryGetValue(UdapServerConstants.ClientPropertyConstants.Organization, out var org);
         client.Properties.TryGetValue(UdapServerConstants.ClientPropertyConstants.DataHolder, out var dataHolder);
 
-        var clientsFound = _clients.Where(c => 
-            // ISS
-            c.ClientSecrets.Any(cs =>
-                cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME && 
-                cs.Value == iss) &&
-            // Community
-            c.ClientSecrets.Any(cs =>
-                cs.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY &&
-                cs.Value == community) &&
-            c.Properties.Any(p => p.Key == UdapServerConstants.ClientPropertyConstants.Organization && p.Value == org) &&
-            c.Properties.Any(p => p.Key == UdapServerConstants.ClientPropertyConstants.DataHolder && p.Value == dataHolder))
-            .Select(c => c)
+        var clientsFound = _clients
+            .Where(c => MatchesRegistration(c, iss, community, org, dataHolder))
             .ToList();
 
         if (clientsFound.Count != 0)
@@ -270,10 +262,24 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
                 _clients.Remove(clientFound);
             }
 
-            return Task.FromResult(clientsFound.Count);
+            // The certificate history is kept; nothing is current for a client that is gone.
+            lock (_clientCertificates)
+            {
+                var utcNow = DateTime.UtcNow;
+
+                foreach (var row in _clientCertificates.Where(c => c.IsCurrent && clientsFound.Any(f => f.ClientId == c.ClientId)))
+                {
+                    row.IsCurrent = false;
+                    row.RetiredUtc = utcNow;
+                }
+            }
+
+            return Task.FromResult(new CancelledRegistrations(
+                clientsFound.Count,
+                clientsFound.Select(c => c.ClientId).ToList()));
         }
 
-        return Task.FromResult(0);
+        return Task.FromResult(new CancelledRegistrations(0, []));
     }
 
     public Task<IEnumerable<Anchor>> GetAnchors(string? community, CancellationToken token = default)
@@ -412,9 +418,7 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
         if (client != null)
         {
             var endCertificate = secret.GetUdapEndCert();
-            var registeredIssuer = client.ClientSecrets
-                .FirstOrDefault(cs => cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
-                ?.Value;
+            var registeredIssuer = client.GetUdapIssuer();
 
             // Only a renewal of the client's own certificate rolls forward: it must carry the registered issuer as a URI SAN.
             if (endCertificate != null && endCertificate.NotBefore < DateTime.Now.ToUniversalTime()
@@ -422,25 +426,159 @@ public class InMemoryUdapClientRegistrationStore : IUdapClientRegistrationStore
                                        && registeredIssuer != null
                                        && endCertificate.HasUriSubjectAltName(registeredIssuer))
             {
-                foreach (var clientSecret in client.ClientSecrets.Where(cs =>
-                             cs.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME ||
-                             cs.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY))
+                lock (_clientCertificates)
                 {
-                    clientSecret.Expiration = endCertificate.NotAfter.ToUniversalTime();
-                    rolled = true;
-                }
-
-                var certSecret = client.ClientSecrets.FirstOrDefault(cs =>
-                    cs.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE);
-                if (certSecret != null)
-                {
-                    certSecret.Value = Convert.ToBase64String(endCertificate.Export(X509ContentType.Cert));
-                    certSecret.Expiration = endCertificate.NotAfter.ToUniversalTime();
+                    rolled = ApplyLayout(client, endCertificate, null, DateTime.UtcNow);
                 }
             }
         }
 
         activity?.SetTag("Rolled", rolled);
         return Task.FromResult(client?.ClientSecrets);
+    }
+
+    private static bool MatchesRegistration(
+        Duende.IdentityServer.Models.Client client,
+        string? issuer,
+        string? communityId,
+        string? org,
+        string? dataHolder)
+    {
+        // GetUdapIssuer and GetUdapCommunityId read the properties, then the legacy secrets.
+        return issuer != null && client.GetUdapIssuer() == issuer &&
+               communityId != null && client.GetUdapCommunityId() == communityId &&
+               client.Properties.Any(p => p.Key == UdapServerConstants.ClientPropertyConstants.Organization && p.Value == org) &&
+               client.Properties.Any(p => p.Key == UdapServerConstants.ClientPropertyConstants.DataHolder && p.Value == dataHolder);
+    }
+
+    private static bool EnsureProperty(Duende.IdentityServer.Models.Client client, string key, string? value)
+    {
+        if (string.IsNullOrEmpty(value) || client.Properties.ContainsKey(key))
+        {
+            return false;
+        }
+
+        client.Properties[key] = value;
+        return true;
+    }
+
+    /// <summary>
+    /// Brings <paramref name="client"/> to the current layout with <paramref name="certificate"/> as its current
+    /// certificate, like the EF store does. Call it holding the lock on <see cref="_clientCertificates"/>.
+    /// </summary>
+    private bool ApplyLayout(Duende.IdentityServer.Models.Client client, X509Certificate2 certificate, int? communityId, DateTime utcNow)
+    {
+        var legacySecrets = client.ClientSecrets
+            .Where(s => s.Type is UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME
+                or UdapServerConstants.SecretTypes.UDAP_COMMUNITY
+                or UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE)
+            .ToList();
+
+        // Legacy layout: issuer and community id move from secrets to properties.
+        var changed = EnsureProperty(client, UdapServerConstants.ClientPropertyConstants.Issuer,
+            legacySecrets.FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)?.Value);
+
+        changed |= EnsureProperty(client, UdapServerConstants.ClientPropertyConstants.CommunityId,
+            legacySecrets.FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)?.Value
+            ?? communityId?.ToString());
+
+        int? rowCommunityId = int.TryParse(client.GetUdapCommunityId(), out var parsed) ? parsed : communityId;
+        var thumbprint = certificate.GetUdapThumbprint();
+        var rows = _clientCertificates.Where(c => c.ClientId == client.ClientId).ToList();
+
+        // Legacy layout: the certificate secret becomes a history row.
+        var legacyCertificate = ReadCertificate(
+            legacySecrets.FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE)?.Value);
+
+        if (legacyCertificate != null)
+        {
+            var legacyThumbprint = legacyCertificate.GetUdapThumbprint();
+
+            if (legacyThumbprint != thumbprint && rows.All(r => r.Thumbprint != legacyThumbprint))
+            {
+                var legacyRow = NewRow(legacyCertificate, client.ClientId, rowCommunityId, utcNow);
+                legacyRow.IsCurrent = false;
+                legacyRow.RetiredUtc = utcNow;
+                changed = true;
+            }
+        }
+
+        foreach (var replaced in rows.Where(r => r.IsCurrent && r.Thumbprint != thumbprint))
+        {
+            replaced.IsCurrent = false;
+            replaced.RetiredUtc = utcNow;
+            changed = true;
+        }
+
+        var currentRow = rows.FirstOrDefault(r => r.Thumbprint == thumbprint);
+
+        if (currentRow == null)
+        {
+            NewRow(certificate, client.ClientId, rowCommunityId, utcNow);
+            changed = true;
+        }
+        else if (!currentRow.IsCurrent || currentRow.RetiredUtc != null)
+        {
+            // The client went back to a certificate it used before.
+            currentRow.IsCurrent = true;
+            currentRow.RetiredUtc = null;
+            changed = true;
+        }
+
+        var expiration = certificate.NotAfter.ToUniversalTime();
+        var thumbprintSecrets = client.ClientSecrets
+            .Where(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT)
+            .ToList();
+
+        if (thumbprintSecrets.Count == 0)
+        {
+            client.ClientSecrets.Add(new Secret
+            {
+                Type = UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT,
+                Value = thumbprint,
+                Expiration = expiration
+            });
+            changed = true;
+        }
+        else if (thumbprintSecrets[0].Value != thumbprint || thumbprintSecrets[0].Expiration != expiration)
+        {
+            thumbprintSecrets[0].Value = thumbprint;
+            thumbprintSecrets[0].Expiration = expiration;
+            changed = true;
+        }
+
+        foreach (var obsolete in thumbprintSecrets.Skip(1).Concat(legacySecrets))
+        {
+            client.ClientSecrets.Remove(obsolete);
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private ClientCertificate NewRow(X509Certificate2 certificate, string clientId, int? communityId, DateTime utcNow)
+    {
+        var row = certificate.ToClientCertificate(clientId, communityId, utcNow);
+        row.Id = _clientCertificates.Count == 0 ? 1 : _clientCertificates.Max(c => c.Id) + 1;
+        _clientCertificates.Add(row);
+
+        return row;
+    }
+
+    private static X509Certificate2? ReadCertificate(string? base64Der)
+    {
+        if (string.IsNullOrEmpty(base64Der))
+        {
+            return null;
+        }
+
+        try
+        {
+            return X509CertificateLoader.LoadCertificate(Convert.FromBase64String(base64Der));
+        }
+        catch (Exception ex) when (ex is FormatException or CryptographicException)
+        {
+            return null;
+        }
     }
 }

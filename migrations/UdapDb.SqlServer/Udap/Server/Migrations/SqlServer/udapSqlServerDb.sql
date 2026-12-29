@@ -9,15 +9,12 @@ END;
 GO
 
 BEGIN TRANSACTION;
-GO
-
 CREATE TABLE [DataProtectionKeys] (
     [Id] int NOT NULL IDENTITY,
     [FriendlyName] nvarchar(max) NULL,
     [Xml] nvarchar(max) NULL,
     CONSTRAINT [PK_DataProtectionKeys] PRIMARY KEY ([Id])
 );
-GO
 
 CREATE TABLE [TieredClients] (
     [Id] int NOT NULL IDENTITY,
@@ -31,7 +28,6 @@ CREATE TABLE [TieredClients] (
     [TokenEndpoint] nvarchar(max) NOT NULL,
     CONSTRAINT [PK_TieredClients] PRIMARY KEY ([Id])
 );
-GO
 
 CREATE TABLE [UdapCommunities] (
     [Id] int NOT NULL IDENTITY,
@@ -40,7 +36,6 @@ CREATE TABLE [UdapCommunities] (
     [Default] bit NOT NULL,
     CONSTRAINT [PK_UdapCommunities] PRIMARY KEY ([Id])
 );
-GO
 
 CREATE TABLE [UdapAnchors] (
     [Id] int NOT NULL IDENTITY,
@@ -54,7 +49,6 @@ CREATE TABLE [UdapAnchors] (
     CONSTRAINT [PK_UdapAnchors] PRIMARY KEY ([Id]),
     CONSTRAINT [FK_Anchor_Communities] FOREIGN KEY ([CommunityId]) REFERENCES [UdapCommunities] ([Id]) ON DELETE CASCADE
 );
-GO
 
 CREATE TABLE [UdapCertifications] (
     [Id] int NOT NULL IDENTITY,
@@ -63,7 +57,6 @@ CREATE TABLE [UdapCertifications] (
     CONSTRAINT [PK_UdapCertifications] PRIMARY KEY ([Id]),
     CONSTRAINT [FK_UdapCertifications_UdapCommunities_CommunityId] FOREIGN KEY ([CommunityId]) REFERENCES [UdapCommunities] ([Id])
 );
-GO
 
 CREATE TABLE [UdapIntermediateCertificates] (
     [Id] int NOT NULL IDENTITY,
@@ -77,7 +70,6 @@ CREATE TABLE [UdapIntermediateCertificates] (
     CONSTRAINT [PK_UdapIntermediateCertificates] PRIMARY KEY ([Id]),
     CONSTRAINT [FK_IntermediateCertificate_Anchor] FOREIGN KEY ([AnchorId]) REFERENCES [UdapAnchors] ([Id]) ON DELETE CASCADE
 );
-GO
 
 CREATE TABLE [UdapAnchorCertification] (
     [AnchorId] int NOT NULL,
@@ -86,7 +78,6 @@ CREATE TABLE [UdapAnchorCertification] (
     CONSTRAINT [FK_AnchorCertification_Anchor] FOREIGN KEY ([AnchorId]) REFERENCES [UdapAnchors] ([Id]) ON DELETE CASCADE,
     CONSTRAINT [FK_AnchorCertification_Certification] FOREIGN KEY ([CertificationId]) REFERENCES [UdapCertifications] ([Id]) ON DELETE CASCADE
 );
-GO
 
 CREATE TABLE [UdapCommunityCertification] (
     [CommunityId] int NOT NULL,
@@ -95,26 +86,74 @@ CREATE TABLE [UdapCommunityCertification] (
     CONSTRAINT [FK_CommunityCertification_Certification] FOREIGN KEY ([CertificationId]) REFERENCES [UdapCertifications] ([Id]) ON DELETE CASCADE,
     CONSTRAINT [FK_CommunityCertification_Community] FOREIGN KEY ([CommunityId]) REFERENCES [UdapCommunities] ([Id])
 );
-GO
 
 CREATE INDEX [IX_UdapAnchorCertification_CertificationId] ON [UdapAnchorCertification] ([CertificationId]);
-GO
 
 CREATE INDEX [IX_UdapAnchors_CommunityId] ON [UdapAnchors] ([CommunityId]);
-GO
 
 CREATE INDEX [IX_UdapCertifications_CommunityId] ON [UdapCertifications] ([CommunityId]);
-GO
 
 CREATE INDEX [IX_UdapCommunityCertification_CertificationId] ON [UdapCommunityCertification] ([CertificationId]);
-GO
 
 CREATE INDEX [IX_UdapIntermediateCertificates_AnchorId] ON [UdapIntermediateCertificates] ([AnchorId]);
-GO
 
 INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
-VALUES (N'20231019222837_InitialSqlServerUdap', N'7.0.12');
+VALUES (N'20231019222837_InitialSqlServerUdap', N'10.0.16');
+
+COMMIT;
 GO
+
+BEGIN TRANSACTION;
+CREATE TABLE [UdapClientCertificates] (
+    [Id] int NOT NULL IDENTITY,
+    [ClientId] nvarchar(200) NOT NULL,
+    [Thumbprint] nvarchar(64) NOT NULL,
+    [Certificate] nvarchar(max) NOT NULL,
+    [Subject] nvarchar(max) NOT NULL,
+    [Issuer] nvarchar(max) NOT NULL,
+    [SerialNumber] nvarchar(100) NOT NULL,
+    [KeyAlgorithm] nvarchar(100) NOT NULL,
+    [NotBefore] datetime2 NOT NULL,
+    [NotAfter] datetime2 NOT NULL,
+    [CommunityId] int NULL,
+    [IsCurrent] bit NOT NULL,
+    [CreatedUtc] datetime2 NOT NULL,
+    [RetiredUtc] datetime2 NULL,
+    CONSTRAINT [PK_UdapClientCertificates] PRIMARY KEY ([Id])
+);
+
+CREATE UNIQUE INDEX [IX_UdapClientCertificates_ClientId_Thumbprint] ON [UdapClientCertificates] ([ClientId], [Thumbprint]);
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261217001652_UdapDb_ClientCertificates', N'10.0.16');
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+CREATE TABLE [UdapUserIdTokenIssuers] (
+    [Id] int NOT NULL IDENTITY,
+    [Issuer] nvarchar(400) NOT NULL,
+    [Name] nvarchar(200) NULL,
+    [JwksUri] nvarchar(2000) NULL,
+    [Audiences] nvarchar(4000) NULL,
+    [Enabled] bit NOT NULL,
+    CONSTRAINT [PK_UdapUserIdTokenIssuers] PRIMARY KEY ([Id])
+);
+
+CREATE UNIQUE INDEX [IX_UdapUserIdTokenIssuers_Issuer] ON [UdapUserIdTokenIssuers] ([Issuer]);
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261218050905_UdapDb_UserIdTokenIssuers', N'10.0.16');
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+ALTER TABLE [UdapUserIdTokenIssuers] ADD [AuthenticationContextClasses] nvarchar(4000) NULL;
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261221214515_UdapDb_UserIdTokenIssuerAcr', N'10.0.16');
 
 COMMIT;
 GO

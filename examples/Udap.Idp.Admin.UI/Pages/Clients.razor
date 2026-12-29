@@ -1,0 +1,146 @@
+@page "/Clients"
+@inject IIdpAdminData Data
+
+<PageTitle>Registered clients - @IdpAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Registered clients</h1>
+    <p>The clients registered here through UDAP dynamic client registration: mostly authorization servers that
+        send their users to this identity provider to sign in (Tiered OAuth).</p>
+</header>
+
+<LoadState What="clients" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var shown = ClientOrder.Sort(_clients.Where(Matches), _order);
+
+    @if (_clients.FirstOrDefault()?.CertificateProblem is { } certificateProblem)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Title="The clients' certificates could not be read">
+            @certificateProblem
+        </FluentMessageBar>
+    }
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Name, client ID, community or issuer" Label="Search clients" />
+        <FluentSelect TOption="string" TValue="string" Items="@ClientOrder.All" @bind-Value="_order" Class="page-sort" AriaLabel="Order the clients by" data-testid="client-order" />
+        <span class="page-count">@(shown.Count == _clients.Count ? IdpAdminUI.Count(_clients.Count, "client", "clients") : $"{shown.Count} of {_clients.Count}")</span>
+    </div>
+
+    <div class="sg-rows">
+        @foreach (var client in shown)
+        {
+            <details class="sg-item" @key="client.ClientId">
+                <summary class="sg-row">
+                    <span class="sg-row-name">
+                        @(client.ClientName ?? client.ClientId)
+                        <span class="sg-row-under mono">@client.ClientId</span>
+                    </span>
+                    <span class="sg-row-facts">
+                        @(client.Community ?? "No community"), @ClientOrder.Fact(client, _order, IdpAdminUI.Utc)
+                    </span>
+                    <span class="sg-row-tags"><StatusTag Status="@(client.Enabled ? "Enabled" : "Disabled")" /></span>
+                </summary>
+                <div class="sg-detail">
+                    <dl class="sg-facts">
+                        <dt>Issuer</dt>
+                        <dd>@(client.Issuer ?? "not recorded")</dd>
+                        <dt>Registered</dt>
+                        <dd>@IdpAdminUI.Utc(client.Created) UTC@(client.Updated is { } updated ? $", again {IdpAdminUI.Utc(updated)} UTC" : null)</dd>
+                        <dt>Grant types</dt>
+                        <dd>@(client.GrantTypes.Count == 0 ? "none" : string.Join(", ", client.GrantTypes))</dd>
+                        <dt>Redirect URIs</dt>
+                        <dd>@(client.RedirectUris.Count == 0 ? "none" : string.Join(", ", client.RedirectUris))</dd>
+                        <dt>@IdpAdminUI.Count(client.Scopes.Count, "scope", "scopes")</dt>
+                        <dd>@string.Join(" ", client.Scopes)</dd>
+                    </dl>
+
+                    @if (client.Properties.Count > 0)
+                    {
+                        <h3>Properties</h3>
+                        <dl class="sg-facts">
+                            @foreach (var property in client.Properties)
+                            {
+                                <dt>@property.Key</dt>
+                                <dd>@property.Value</dd>
+                            }
+                        </dl>
+                    }
+
+                    <h3>@(client.Certificates.Count == 0 ? "No certificate on record" : $"Registered with {IdpAdminUI.Count(client.Certificates.Count, "certificate", "certificates")}")</h3>
+                    @if (client.Certificates.Count > 0)
+                    {
+                        <div class="sg-scroll">
+                            <table class="sg-table">
+                                <thead>
+                                    <tr><th>Subject</th><th>Issuer</th><th>Key</th><th>Valid (UTC)</th><th>SHA-256 thumbprint</th><th>Status</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var certificate in client.Certificates)
+                                    {
+                                        <tr>
+                                            <td>@certificate.Subject</td>
+                                            <td>@certificate.Issuer</td>
+                                            <td>@certificate.KeyAlgorithm</td>
+                                            <td>@IdpAdminUI.Date(certificate.NotBefore) to @IdpAdminUI.Date(certificate.NotAfter)</td>
+                                            <td class="mono">@certificate.Thumbprint</td>
+                                            <td>
+                                                @if (certificate.IsCurrent)
+                                                {
+                                                    <StatusTag Status="Current" />
+                                                }
+                                                else
+                                                {
+                                                    <StatusTag Status="Retired" />
+                                                    @if (certificate.RetiredUtc is { } retired)
+                                                    {
+                                                        <span class="sg-row-under">@IdpAdminUI.Date(retired)</span>
+                                                    }
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </details>
+        }
+        @if (shown.Count == 0)
+        {
+            <div class="sg-empty">@(_clients.Count == 0 ? "No client has registered yet." : "No client matches that search.")</div>
+        }
+    </div>
+}
+
+@code {
+    private List<RegisteredClient> _clients = [];
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string _order = ClientOrder.Name;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _clients = await Data.GetClients();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private bool Matches(RegisteredClient client) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(client.ClientName) || Contains(client.ClientId) || Contains(client.Community) || Contains(client.Issuer);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

@@ -1,0 +1,58 @@
+@page
+@model Udap.Auth.Server.Pages.UdapAccount.Register.Index
+@{
+    ViewData["Title"] = "Create an account";
+}
+
+<div class="sc-single">
+    <section class="sc-stack" aria-labelledby="register-title">
+        @if (Model.Sent)
+        {
+            <div class="sc-stack-sm">
+                <h1 id="register-title">Check your email</h1>
+                <p class="sc-lede" data-testid="register-sent">
+                    We sent a message to <strong>@Model.Input.Email</strong>. Open the link in it to finish.
+                </p>
+            </div>
+            <p>
+                The link works for one day. If nothing arrives in a few minutes, look in your spam folder,
+                then try again.
+            </p>
+            <p class="sc-small"><a asp-page="/UdapAccount/Login/Index">Back to sign in</a></p>
+        }
+        else
+        {
+            <div class="sc-stack-sm">
+                <h1 id="register-title">Create an account</h1>
+                <p class="sc-lede">You'll confirm your email address, then set up a second step for signing in.</p>
+            </div>
+
+            <partial name="_Errors" />
+
+            <form method="post" class="sc-login-form" novalidate>
+                <div class="sc-field">
+                    <label asp-for="Input.Name"></label>
+                    <input class="sc-input" asp-for="Input.Name" autocomplete="name" autofocus data-testid="register-name" />
+                </div>
+                <div class="sc-field">
+                    <label asp-for="Input.Email"></label>
+                    <input class="sc-input" asp-for="Input.Email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" data-testid="register-email" />
+                    <span class="sc-small sc-muted">You sign in with this address.</span>
+                </div>
+                <div class="sc-field">
+                    <label asp-for="Input.Password"></label>
+                    <input class="sc-input" asp-for="Input.Password" type="password" autocomplete="new-password" data-testid="register-password" />
+                    <span class="sc-small sc-muted">At least 12 characters. A few unrelated words work well.</span>
+                </div>
+                <div class="sc-field">
+                    <label asp-for="Input.ConfirmPassword"></label>
+                    <input class="sc-input" asp-for="Input.ConfirmPassword" type="password" autocomplete="new-password" data-testid="register-password-again" />
+                </div>
+                <div class="sc-actions">
+                    <button class="sc-button" data-testid="register-submit">Create account</button>
+                    <a class="sc-button sc-button--quiet" asp-page="/UdapAccount/Login/Index">Cancel</a>
+                </div>
+            </form>
+        }
+    </section>
+</div>

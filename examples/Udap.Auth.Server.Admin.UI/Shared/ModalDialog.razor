@@ -1,0 +1,45 @@
+@* A dialog over the page: its title, what it asks, and its buttons. It is up while Open is true.
+   FluentUI's Modal is for a dialog a click outside it cannot close; this one takes the page all the same. *@
+<FluentDialog @ref="_dialog" Modal="false" aria-label="@Title" OnStateChange="StateChanged" @attributes="Attributes">
+    <FluentDialogBody>
+        <TitleTemplate>@Title</TitleTemplate>
+        <ChildContent>@ChildContent</ChildContent>
+        <ActionTemplate>@Actions</ActionTemplate>
+    </FluentDialogBody>
+</FluentDialog>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The dialog's buttons, the one that does the thing first.</summary>
+    [Parameter] public RenderFragment? Actions { get; set; }
+
+    /// <summary>Escape, or a click outside the dialog. The dialog stays up if this leaves <see cref="Open"/> true.</summary>
+    [Parameter] public EventCallback OnDismiss { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? Attributes { get; set; }
+
+    private FluentDialog? _dialog;
+    private bool _shown;
+
+    // The browser shows and hides the dialog; this keeps it in step with Open.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_dialog != null && _shown != Open)
+        {
+            _shown = Open;
+            await (Open ? _dialog.ShowAsync() : _dialog.HideAsync());
+        }
+    }
+
+    private async Task StateChanged(DialogEventArgs e)
+    {
+        if (e.State == DialogState.Closed && _shown)
+        {
+            _shown = false;
+            await OnDismiss.InvokeAsync();
+        }
+    }
+}

@@ -1,6 +1,8 @@
 #See https://aka.ms/customizecontainer to learn how to customize your debug container and how Visual Studio uses this Dockerfile to build your images for faster debugging.
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+# Ubuntu 26.04, not the default image (24.04): post-quantum keys (ML-DSA, ML-KEM, SLH-DSA) need OpenSSL 3.5,
+# and 24.04 has 3.0.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute AS base
 USER app
 WORKDIR /app
 EXPOSE 8080

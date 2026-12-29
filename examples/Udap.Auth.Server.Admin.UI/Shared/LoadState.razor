@@ -1,0 +1,17 @@
+@* What a page shows instead of its list while it loads, and when the read failed. *@
+@if (Error != null)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Title="@($"The {What} could not be read")">
+        @Error
+    </FluentMessageBar>
+}
+else if (Loading)
+{
+    <FluentSpinner aria-label="@($"Loading the {What}")" Style="margin: 2rem 0;" />
+}
+
+@code {
+    [Parameter, EditorRequired] public string What { get; set; } = string.Empty;
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string? Error { get; set; }
+}

@@ -1,0 +1,298 @@
+@page "/CommunityList"
+@inject IAuthAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Communities - @AuthAdminUI.AppName</PageTitle>
+
+<header class="page-head with-action">
+    <div>
+        <h1>Communities</h1>
+        <p>The trust communities this authorization server accepts certificates from. Each has its own anchors and
+            intermediate certificates.</p>
+    </div>
+    <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="Add"
+                  Disabled="@(_loading || _error != null)" data-testid="community-add">Add community</FluentButton>
+</header>
+
+<LoadState What="communities" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var now = Time.GetUtcNow();
+    var shown = _communities.Where(Matches).OrderBy(community => community.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Name" Label="Search communities" />
+        <span class="page-count">@(shown.Count == _communities.Count ? Count(_communities.Count, "community", "communities") : $"{shown.Count} of {_communities.Count}")</span>
+    </div>
+
+    <div class="sg-rows">
+        @foreach (var community in shown)
+        {
+            var intermediates = community.Anchors.Sum(anchor => anchor.Intermediates?.Count ?? 0);
+            var worst = Worst(community, now);
+
+            <details class="sg-item" @key="community.Id" data-testid="community-row">
+                <summary class="sg-row">
+                    <span class="sg-row-name">@community.Name</span>
+                    <span class="sg-row-facts">@Count(community.Anchors.Count, "anchor", "anchors"), @Count(intermediates, "intermediate", "intermediates")</span>
+                    <span class="sg-row-tags">
+                        @if (community.Default)
+                        {
+                            <StatusTag Status="Default" />
+                        }
+                        @if (worst != null)
+                        {
+                            <StatusTag Status="@worst" />
+                        }
+                        <StatusTag Status="@AuthAdminUI.Enabled(community.Enabled)" />
+                    </span>
+                </summary>
+                <div class="sg-detail">
+                    @if (community.Anchors.Count == 0)
+                    {
+                        <p>This community has no anchor, so no certificate from it is trusted yet.</p>
+                    }
+                    else
+                    {
+                        <div class="sg-scroll">
+                            <table class="sg-table stack">
+                                <thead>
+                                    <tr><th>Anchor</th><th>Valid (UTC)</th><th>Certificate</th><th>Status</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var anchor in community.Anchors.OrderBy(anchor => anchor.Name))
+                                    {
+                                        <tr>
+                                            <td data-label="Anchor">@anchor.Name</td>
+                                            <td data-label="Valid (UTC)">@AuthAdminUI.Date(anchor.BeginDate?.ToUniversalTime()) to @AuthAdminUI.Date(anchor.EndDate?.ToUniversalTime())</td>
+                                            <td data-label="Certificate"><StatusTag Status="@AuthAdminUI.Validity(anchor.BeginDate, anchor.EndDate, now)" /></td>
+                                            <td data-label="Status"><StatusTag Status="@AuthAdminUI.Enabled(anchor.Enabled)" /></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                    <div class="sg-actions">
+                        <FluentAnchorButton Href="@($"CAEdit/{community.Id}")" Appearance="ButtonAppearance.Outline" data-testid="community-certificates"
+                                            IconStart="@(new Icons.Regular.Size16.Certificate())">Edit anchors and intermediates</FluentAnchorButton>
+                        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Edit())"
+                                      OnClick="@(() => Edit(community))" data-testid="community-edit">Edit community</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Class="sg-quiet-danger" IconStart="@(new Icons.Regular.Size16.Delete())"
+                                      OnClick="@(() => AskDelete(community))" data-testid="community-delete">Delete</FluentButton>
+                    </div>
+                </div>
+            </details>
+        }
+        @if (shown.Count == 0)
+        {
+            <div class="sg-empty">
+                @if (_communities.Count == 0)
+                {
+                    <strong>No communities yet</strong>
+                    <span>Add a community, then give it the anchor certificate its members' certificates chain to.</span>
+                }
+                else
+                {
+                    <span>No community matches that search.</span>
+                }
+            </div>
+        }
+    </div>
+}
+
+<ModalDialog Open="@(_edit != null)" Title="@EditTitle" OnDismiss="CloseEdit" data-testid="community-dialog">
+    <ChildContent>
+        @if (_edit != null)
+        {
+            <div class="sg-form">
+                <div>
+                    <FluentTextInput @bind-Value="_edit.Name" Label="Name" Required="true" Immediate="true" MaxLength="200" data-testid="community-name" />
+                    <p class="sg-help">The community's URI, for example udap://example-community/</p>
+                </div>
+                <div class="sg-switch">
+                    <FluentSwitch @bind-Value="_edit.Enabled" Label="Enabled" LabelPosition="LabelPosition.Before" data-testid="community-enabled" />
+                    <span>@(_edit.Enabled ? "In use" : "Not in use")</span>
+                </div>
+                <div class="sg-switch">
+                    <FluentSwitch @bind-Value="_edit.Default" Label="Default" LabelPosition="LabelPosition.Before" data-testid="community-default" />
+                    <span>@(_edit.Default ? "Used when a client names no community" : "Not the default")</span>
+                </div>
+                @if (_editError != null)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@_editError</FluentMessageBar>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Actions>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveEdit" Disabled="@_saving" data-testid="community-save">
+            @(_saving ? "Saving..." : _edit?.Id == 0 ? "Add community" : "Save changes")
+        </FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CloseEdit" Disabled="@_saving">Cancel</FluentButton>
+    </Actions>
+</ModalDialog>
+
+<ConfirmDialog Open="@(_delete != null)" Title="Delete this community?" ConfirmLabel="Delete community"
+               Message="@DeleteMessage" Error="@_deleteError" Busy="@_saving"
+               OnConfirm="Delete" OnCancel="@(() => { _delete = null; _deleteError = null; })" />
+
+@code {
+    private ICollection<Community> _communities = [];
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string? _error;
+
+    // A copy of the community being added or edited: the list keeps what the database has until the save works.
+    private Community? _edit;
+    private string? _editError;
+    private Community? _delete;
+    private string? _deleteError;
+    private bool _saving;
+
+    private string EditTitle => _edit?.Id > 0 ? "Edit community" : "Add a community";
+
+    private string DeleteMessage => _delete == null
+        ? string.Empty
+        : $"{_delete.Name} and its {Count(_delete.Anchors.Count, "anchor", "anchors")} will be removed. Certificates from this community will no longer be trusted.";
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task Load()
+    {
+        try
+        {
+            _communities = await Data.GetCommunities();
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private bool Matches(Community community) =>
+        string.IsNullOrWhiteSpace(_search)
+        || community.Name?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+
+    private static string Count(int number, string one, string many) =>
+        $"{(number == 0 ? "no" : number.ToString("N0"))} {(number == 1 ? one : many)}";
+
+    /// <summary>What most needs a look among the community's anchors, or null when nothing does.</summary>
+    private static string? Worst(Community community, DateTimeOffset now)
+    {
+        if (community.Anchors.Count == 0)
+        {
+            return "No anchors";
+        }
+
+        var states = community.Anchors.Select(anchor => AuthAdminUI.Validity(anchor.BeginDate, anchor.EndDate, now)).ToList();
+
+        return states.Contains("Expired") ? "Expired" : states.Contains("Expiring") ? "Expiring" : null;
+    }
+
+    private void Add()
+    {
+        _editError = null;
+        _edit = new Community();
+    }
+
+    private void Edit(Community community)
+    {
+        _editError = null;
+        _edit = new Community
+        {
+            Id = community.Id,
+            Name = community.Name,
+            Enabled = community.Enabled,
+            Default = community.Default,
+            Anchors = community.Anchors,
+            Certifications = community.Certifications
+        };
+    }
+
+    private void CloseEdit()
+    {
+        if (!_saving)
+        {
+            _edit = null;
+            _editError = null;
+        }
+    }
+
+    private async Task SaveEdit()
+    {
+        if (_edit == null)
+        {
+            return;
+        }
+
+        _edit.Name = _edit.Name?.Trim();
+        if (string.IsNullOrEmpty(_edit.Name))
+        {
+            _editError = "Name is required.";
+            return;
+        }
+
+        _saving = true;
+        _editError = null;
+        try
+        {
+            if (_edit.Id > 0)
+            {
+                await Data.Update(_edit);
+            }
+            else
+            {
+                await Data.Save(_edit);
+            }
+
+            _edit = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _editError = $"Not saved: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void AskDelete(Community community)
+    {
+        _deleteError = null;
+        _delete = community;
+    }
+
+    private async Task Delete()
+    {
+        if (_delete == null)
+        {
+            return;
+        }
+
+        _saving = true;
+        _deleteError = null;
+        try
+        {
+            await Data.DeleteCommunity(_delete.Id);
+            _delete = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _deleteError = $"Not deleted: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

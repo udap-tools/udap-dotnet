@@ -25,6 +25,7 @@ PROVIDER="${PROVIDER:-udap-dotnet}"
 SA_NAME="${SA_NAME:-github-udap-dotnet-deploy}"
 SA="$SA_NAME@$PROJECT.iam.gserviceaccount.com"
 BUCKET="${BUCKET:-gs://udap-idp-deploy-files}"
+DB_SETTINGS_SECRET="${DB_SETTINGS_SECRET:-udap_auth_appsettings}"
 ACCOUNT_FLAG=${ACCOUNT:+--account=$ACCOUNT}
 
 g() { gcloud $ACCOUNT_FLAG "$@"; }
@@ -83,6 +84,15 @@ g storage buckets create "$BUCKET" --project "$PROJECT" --location "$REGION" \
 g storage buckets add-iam-policy-binding "$BUCKET" \
   --member "serviceAccount:$SA" --role roles/storage.objectViewer >/dev/null \
   && echo "Granted read of $BUCKET"
+
+# Before a deploy the workflow migrates the authorization server's database: it connects through the Cloud SQL
+# Auth Proxy and reads the connection string from the server's settings secret, and from no other secret.
+g projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" \
+  --role roles/cloudsql.client --condition None >/dev/null \
+  && echo "Granted roles/cloudsql.client"
+g secrets add-iam-policy-binding "$DB_SETTINGS_SECRET" --project "$PROJECT" \
+  --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor >/dev/null \
+  && echo "Granted read of the secret $DB_SETTINGS_SECRET"
 
 # The build runs as Cloud Build's service account; the deploy account must be allowed to start builds that
 # run as it.

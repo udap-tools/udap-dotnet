@@ -36,6 +36,7 @@ using Udap.Model.Statement;
 using Udap.Model.UdapAuthenticationExtensions;
 using Udap.Server.Configuration;
 using Udap.Server.Storage;
+using Udap.Server.Storage.Extensions;
 using Udap.Server.Validation;
 using UdapServer.Tests.Common;
 using Xunit.Abstractions;
@@ -276,16 +277,131 @@ public class ClientCredentialsUdapModeTests
         {
             _testOutputHelper.WriteLine(secret.Expiration.ToString());
         }
+
+        // The thumbprint secret is rolled forward to the validated certificate.
+        var thumbprintSecret = Assert.Single(client.ClientSecrets);
+        Assert.Equal(UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT, thumbprintSecret.Type);
+        Assert.Equal(clientCert.GetUdapThumbprint(), thumbprintSecret.Value);
+        Assert.Equal(clientCert.NotAfter.ToUniversalTime(), thumbprintSecret.Expiration);
     }
 
     /// <summary>
-    /// Regression: only the UDAP_SAN_URI_ISS_NAME and UDAP_COMMUNITY secrets are expired while the
-    /// UDAP_X509_CERTIFICATE secret is still current. Duende filters the expired secrets before the
-    /// secret validator runs, so the validator sees a non-empty list with no community. It must still
-    /// roll the identity secrets forward instead of failing with "No trust anchors available".
+    /// The client renewed its certificate without registering again, and the thumbprint secret of the
+    /// certificate it registered with has expired. The renewed certificate carries the registered issuer and
+    /// chains to the client's community, so it authenticates the client and becomes its current certificate.
     /// </summary>
     [Fact]
-    public async Task GetAccessToken_Rollover_Expired_Identity_Secrets_With_Current_Certificate_Secret()
+    public async Task GetAccessToken_With_Renewed_Certificate_And_Expired_Thumbprint_Secret_Rolls_Over()
+    {
+        var clientCert = LoadPfx("CertStore/issued/fhirlabs.net.client.pfx");
+        // Same URI SAN, same community, another key.
+        var renewedCert = X509CertificateLoader.LoadPkcs12FromFile("CertStore/issued/fhirlabs.net.ecdsa.client.pfx", "udap-test",
+            X509KeyStorageFlags.Exportable);
+        var regDocumentResult = await RegisterClientCredentialsClient(clientCert);
+
+        var client = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
+        Assert.Single(client.ClientSecrets).Expiration = DateTime.UtcNow.AddDays(-1);
+
+        var clientRequest = AccessTokenRequestForClientCredentialsBuilder.Create(
+                regDocumentResult.ClientId,
+                IdentityServerPipeline.TokenEndpoint,
+                renewedCert)
+            .WithScope("system/Patient.rs")
+            .Build(UdapConstants.SupportedAlgorithm.ES384);
+
+        var tokenResponse = await _mockPipeline.BackChannelClient.UdapRequestClientCredentialsTokenAsync(clientRequest);
+
+        Assert.False(tokenResponse.IsError, tokenResponse.Error + " " + tokenResponse.ErrorDescription);
+
+        var thumbprintSecret = Assert.Single(client.ClientSecrets);
+        Assert.Equal(renewedCert.GetUdapThumbprint(), thumbprintSecret.Value);
+        Assert.Equal(renewedCert.NotAfter.ToUniversalTime(), thumbprintSecret.Expiration);
+
+        var history = await ClientCertificates(regDocumentResult.ClientId!);
+        Assert.Equal(2, history.Count);
+        var current = Assert.Single(history, c => c.IsCurrent);
+        Assert.Equal(renewedCert.GetUdapThumbprint(), current.Thumbprint);
+        Assert.StartsWith("ECDSA", current.KeyAlgorithm);
+        var retired = Assert.Single(history, c => !c.IsCurrent);
+        Assert.Equal(clientCert.GetUdapThumbprint(), retired.Thumbprint);
+        Assert.NotNull(retired.RetiredUtc);
+
+        // The same certificate again adds nothing.
+        clientRequest = AccessTokenRequestForClientCredentialsBuilder.Create(
+                regDocumentResult.ClientId,
+                IdentityServerPipeline.TokenEndpoint,
+                renewedCert)
+            .WithScope("system/Patient.rs")
+            .Build(UdapConstants.SupportedAlgorithm.ES384);
+
+        tokenResponse = await _mockPipeline.BackChannelClient.UdapRequestClientCredentialsTokenAsync(clientRequest);
+
+        Assert.False(tokenResponse.IsError, tokenResponse.Error + " " + tokenResponse.ErrorDescription);
+        Assert.Equal(2, (await ClientCertificates(regDocumentResult.ClientId!)).Count);
+    }
+
+    /// <summary>
+    /// Registering again with a renewed certificate keeps the client_id, retires the certificate it replaces
+    /// and keeps it as history.
+    /// </summary>
+    [Fact]
+    public async Task ReRegistration_With_Renewed_Certificate_Retires_The_Previous_Certificate()
+    {
+        var clientCert = LoadPfx("CertStore/issued/fhirlabs.net.client.pfx");
+        var renewedCert = X509CertificateLoader.LoadPkcs12FromFile("CertStore/issued/fhirlabs.net.ecdsa.client.pfx", "udap-test",
+            X509KeyStorageFlags.Exportable);
+
+        var first = await RegisterClientCredentialsClient(clientCert);
+        var second = await RegisterClientCredentialsClient(renewedCert);
+
+        Assert.Equal(first.ClientId, second.ClientId);
+
+        var client = _mockPipeline.Clients.Single(c => c.ClientId == first.ClientId);
+        var thumbprintSecret = Assert.Single(client.ClientSecrets);
+        Assert.Equal(renewedCert.GetUdapThumbprint(), thumbprintSecret.Value);
+        Assert.Equal(renewedCert.NotAfter.ToUniversalTime(), thumbprintSecret.Expiration);
+
+        var history = await ClientCertificates(first.ClientId!);
+        Assert.Equal(2, history.Count);
+        Assert.Equal(renewedCert.GetUdapThumbprint(), Assert.Single(history, c => c.IsCurrent).Thumbprint);
+        var retired = Assert.Single(history, c => !c.IsCurrent);
+        Assert.Equal(clientCert.GetUdapThumbprint(), retired.Thumbprint);
+        Assert.NotNull(retired.RetiredUtc);
+
+        // Registering the same certificate once more changes nothing.
+        await RegisterClientCredentialsClient(renewedCert);
+        Assert.Equal(2, (await ClientCertificates(first.ClientId!)).Count);
+    }
+
+    /// <summary>
+    /// A registration cancelled with an empty grant_types leaves the certificate history, with nothing current.
+    /// </summary>
+    [Fact]
+    public async Task CancelRegistration_Keeps_The_Certificate_History_As_Retired()
+    {
+        var clientCert = LoadPfx("CertStore/issued/fhirlabs.net.client.pfx");
+        var regDocumentResult = await RegisterClientCredentialsClient(clientCert);
+        var client = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
+
+        var store = _mockPipeline.Resolve<Udap.Server.Storage.Stores.IUdapClientRegistrationStore>();
+        var cancelled = await store.CancelRegistrationWithClientIds(client);
+
+        Assert.Equal(1, cancelled.Count);
+        Assert.DoesNotContain(_mockPipeline.Clients, c => c.ClientId == regDocumentResult.ClientId);
+
+        var row = Assert.Single(await ClientCertificates(regDocumentResult.ClientId!));
+        Assert.False(row.IsCurrent);
+        Assert.NotNull(row.RetiredUtc);
+    }
+
+    /// <summary>
+    /// A client registered by an earlier release: issuer, community and certificate are three secrets, and the
+    /// issuer and community secrets have expired, so Duende hides them from the secret validator. The
+    /// validator reads the registration from the store instead, authenticates the client, and leaves it
+    /// converted to the current layout.
+    /// </summary>
+    [Fact]
+    public async Task GetAccessToken_By_Legacy_Layout_Client_With_Expired_Identity_Secrets_Converts_It()
     {
 #if NET9_0_OR_GREATER
         var clientCert = X509CertificateLoader.LoadPkcs12FromFile("CertStore/issued/fhirlabs.net.client.pfx", "udap-test");
@@ -305,14 +421,8 @@ public class ClientCredentialsUdapModeTests
         Assert.Null(regDocumentResult.GetError());
 
         var client = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
+        var (issuer, communityId) = ToLegacyLayout(client, clientCert, identityExpiration: DateTime.UtcNow.AddDays(-1));
         Assert.Contains(client.ClientSecrets, s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE);
-
-        foreach (var secret in client.ClientSecrets.Where(s =>
-                     s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME ||
-                     s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY))
-        {
-            secret.Expiration = DateTime.UtcNow.AddDays(-1);
-        }
 
         var clientRequest = AccessTokenRequestForClientCredentialsBuilder.Create(
                 regDocumentResult.ClientId,
@@ -327,12 +437,62 @@ public class ClientCredentialsUdapModeTests
         Assert.Equal("system/Patient.rs", tokenResponse.Scope);
 
         client = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
-        foreach (var secret in client.ClientSecrets.Where(s =>
-                     s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME ||
-                     s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY))
-        {
-            Assert.Equal(clientCert.NotAfter.ToUniversalTime(), secret.Expiration);
-        }
+        Assert.Equal(issuer, client.Properties[UdapServerConstants.ClientPropertyConstants.Issuer]);
+        Assert.Equal(communityId, client.Properties[UdapServerConstants.ClientPropertyConstants.CommunityId]);
+        Assert.False(client.HasLegacyUdapSecrets());
+
+        var thumbprintSecret = Assert.Single(client.ClientSecrets);
+        Assert.Equal(UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT, thumbprintSecret.Type);
+        Assert.Equal(clientCert.GetUdapThumbprint(), thumbprintSecret.Value);
+        Assert.Equal(clientCert.NotAfter.ToUniversalTime(), thumbprintSecret.Expiration);
+
+        var current = Assert.Single(await ClientCertificates(regDocumentResult.ClientId!), c => c.IsCurrent);
+        Assert.Equal(clientCert.GetUdapThumbprint(), current.Thumbprint);
+
+        // Converted, it keeps authenticating.
+        clientRequest = AccessTokenRequestForClientCredentialsBuilder.Create(
+                regDocumentResult.ClientId,
+                IdentityServerPipeline.TokenEndpoint,
+                clientCert)
+            .WithScope("system/Patient.rs")
+            .Build("RS384");
+
+        tokenResponse = await _mockPipeline.BackChannelClient.UdapRequestClientCredentialsTokenAsync(clientRequest);
+
+        Assert.False(tokenResponse.IsError, tokenResponse.Error + " " + tokenResponse.ErrorDescription);
+    }
+
+    /// <summary>
+    /// A legacy-layout client whose secrets are all current authenticates through the legacy fallback too,
+    /// and another community member's certificate is still refused for it.
+    /// </summary>
+    [Fact]
+    public async Task GetAccessToken_By_Legacy_Layout_Client_Still_Rejects_Another_Members_Certificate()
+    {
+        var clientCert = LoadPfx("CertStore/issued/fhirLabsApiClientLocalhostCert2.pfx");
+        var regDocumentResult = await RegisterClientCredentialsClient(clientCert);
+
+        var client = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
+        ToLegacyLayout(client, clientCert);
+
+        // Same community intermediate, different URI SAN (https://idpserver2).
+        var otherMemberCert = LoadPfx("CertStore/issued/idpserver2.pfx");
+
+        var clientRequest = AccessTokenRequestForClientCredentialsBuilder.Create(
+                regDocumentResult.ClientId,
+                IdentityServerPipeline.TokenEndpoint,
+                otherMemberCert)
+            .WithScope("system/Patient.rs")
+            .Build("RS384");
+
+        var tokenResponse = await _mockPipeline.BackChannelClient.UdapRequestClientCredentialsTokenAsync(clientRequest);
+
+        Assert.True(tokenResponse.IsError, "another community member's certificate authenticated a legacy-layout client");
+        Assert.Equal("invalid_client", tokenResponse.Error);
+
+        // Refused, so not converted either.
+        Assert.True(client.HasLegacyUdapSecrets());
+        Assert.DoesNotContain(client.ClientSecrets, s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT);
     }
 
 
@@ -1717,11 +1877,13 @@ public class ClientCredentialsUdapModeTests
     }
 
     /// <summary>
-    /// Pins the type separation: UDAP registration must store the client certificate under the
-    /// UDAP-specific secret type, never Duende's X509CertificateBase64 (see test above for why).
+    /// Pins what registration stores: issuer and community as client properties, and one secret, the
+    /// certificate's SHA-256 thumbprint under the UDAP-specific type. Never a Duende secret type: a stock
+    /// Duende secret validator would then accept the client without the UDAP trust-chain checks (see test
+    /// above). The certificate itself is one current row of the client's certificate history.
     /// </summary>
     [Fact]
-    public async Task Registration_Stores_Certificate_Under_Udap_Secret_Type()
+    public async Task Registration_Stores_Thumbprint_Under_Udap_Secret_Type_And_Certificate_In_History()
     {
 #if NET9_0_OR_GREATER
         var clientCert = X509CertificateLoader.LoadPkcs12FromFile("CertStore/issued/fhirlabs.net.client.pfx", "udap-test");
@@ -1740,16 +1902,32 @@ public class ClientCredentialsUdapModeTests
         Assert.Null(regDocumentResult.GetError());
 
         var registeredClient = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
-        var certSecrets = registeredClient.ClientSecrets
-            .Where(s => s.Value == Convert.ToBase64String(clientCert.RawData))
-            .ToList();
 
-        Assert.NotEmpty(certSecrets);
-        Assert.All(certSecrets, s =>
-        {
-            Assert.Equal(Udap.Server.Storage.UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE, s.Type);
-            Assert.NotEqual(IdentityServerConstants.SecretTypes.X509CertificateBase64, s.Type);
-        });
+        var secret = Assert.Single(registeredClient.ClientSecrets);
+        Assert.Equal(UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT, secret.Type);
+        Assert.NotEqual(IdentityServerConstants.SecretTypes.X509CertificateThumbprint, secret.Type);
+        Assert.NotEqual(IdentityServerConstants.SecretTypes.X509CertificateBase64, secret.Type);
+        Assert.Equal(clientCert.GetCertHashString(HashAlgorithmName.SHA256), secret.Value);
+        Assert.Equal(clientCert.NotAfter.ToUniversalTime(), secret.Expiration);
+
+        Assert.Equal("https://fhirlabs.net/fhir/r4", registeredClient.Properties[UdapServerConstants.ClientPropertyConstants.Issuer]);
+        var community = _mockPipeline.Communities.Single(c => c.Name == "udap://fhirlabs.net");
+        Assert.Equal(community.Id.ToString(), registeredClient.Properties[UdapServerConstants.ClientPropertyConstants.CommunityId]);
+        Assert.True(registeredClient.IsUdapClient());
+        Assert.False(registeredClient.HasLegacyUdapSecrets());
+
+        var row = Assert.Single(await ClientCertificates(regDocumentResult.ClientId!));
+        Assert.True(row.IsCurrent);
+        Assert.Null(row.RetiredUtc);
+        Assert.Equal(secret.Value, row.Thumbprint);
+        Assert.Equal(clientCert.Subject, row.Subject);
+        Assert.Equal(clientCert.Issuer, row.Issuer);
+        Assert.Equal(clientCert.SerialNumber, row.SerialNumber);
+        Assert.StartsWith("RSA ", row.KeyAlgorithm);
+        Assert.Equal(clientCert.NotBefore.ToUniversalTime(), row.NotBefore);
+        Assert.Equal(clientCert.NotAfter.ToUniversalTime(), row.NotAfter);
+        Assert.Equal((int)community.Id, row.CommunityId);
+        Assert.Equal(clientCert.RawData, X509Certificate2.CreateFromPem(row.Certificate).RawData);
     }
 
     /// <summary>
@@ -1932,9 +2110,10 @@ public class ClientCredentialsUdapModeTests
         Assert.True(tokenResponse.IsError, "another community member's certificate authenticated the client through rollover");
         Assert.Equal("invalid_client", tokenResponse.Error);
 
-        var storedCertificate = client.ClientSecrets
-            .Single(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE).Value;
-        Assert.Equal(Convert.ToBase64String(clientCert.Export(X509ContentType.Cert)), storedCertificate);
+        Assert.Equal(clientCert.GetUdapThumbprint(), Assert.Single(client.ClientSecrets).Value);
+        var storedCertificate = Assert.Single(await ClientCertificates(regDocumentResult.ClientId!));
+        Assert.Equal(clientCert.GetUdapThumbprint(), storedCertificate.Thumbprint);
+        Assert.True(storedCertificate.IsCurrent);
     }
 
     /// <summary>
@@ -1948,8 +2127,7 @@ public class ClientCredentialsUdapModeTests
         var regDocumentResult = await RegisterClientCredentialsClient(clientCert);
 
         var client = _mockPipeline.Clients.Single(c => c.ClientId == regDocumentResult.ClientId);
-        var registeredIssuer = client.ClientSecrets
-            .Single(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME).Value;
+        var registeredIssuer = client.GetUdapIssuer()!;
         var expired = DateTime.Now + TimeSpan.FromDays(-1);
         foreach (var secret in client.ClientSecrets)
         {
@@ -1976,9 +2154,10 @@ public class ClientCredentialsUdapModeTests
         Assert.True(tokenResponse.IsError, "an untrusted certificate authenticated the client through rollover");
         Assert.Equal("invalid_client", tokenResponse.Error);
 
-        var storedCertificate = client.ClientSecrets
-            .Single(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE).Value;
-        Assert.Equal(Convert.ToBase64String(clientCert.Export(X509ContentType.Cert)), storedCertificate);
+        Assert.Equal(clientCert.GetUdapThumbprint(), Assert.Single(client.ClientSecrets).Value);
+        var storedCertificate = Assert.Single(await ClientCertificates(regDocumentResult.ClientId!));
+        Assert.Equal(clientCert.GetUdapThumbprint(), storedCertificate.Thumbprint);
+        Assert.True(storedCertificate.IsCurrent);
         Assert.All(client.ClientSecrets, s => Assert.Equal(expired, s.Expiration));
     }
 
@@ -1992,6 +2171,48 @@ public class ClientCredentialsUdapModeTests
         Assert.Null(regDocumentResult.GetError());
 
         return regDocumentResult;
+    }
+
+    private async Task<IReadOnlyCollection<Udap.Server.Storage.Entities.ClientCertificate>> ClientCertificates(string clientId)
+    {
+        var store = _mockPipeline.Resolve<Udap.Server.Storage.Stores.IUdapClientRegistrationStore>();
+
+        return await store.GetClientCertificates(clientId);
+    }
+
+    /// <summary>
+    /// Rewrites a registered client the way earlier releases stored it: issuer, community and certificate in
+    /// three secrets, no issuer and community properties, no thumbprint secret.
+    /// </summary>
+    private static (string Issuer, string CommunityId) ToLegacyLayout(
+        Duende.IdentityServer.Models.Client client,
+        X509Certificate2 certificate,
+        DateTime? identityExpiration = null)
+    {
+        var issuer = client.Properties[UdapServerConstants.ClientPropertyConstants.Issuer];
+        var communityId = client.Properties[UdapServerConstants.ClientPropertyConstants.CommunityId];
+        var certificateExpiration = certificate.NotAfter.ToUniversalTime();
+
+        client.Properties.Remove(UdapServerConstants.ClientPropertyConstants.Issuer);
+        client.Properties.Remove(UdapServerConstants.ClientPropertyConstants.CommunityId);
+        client.ClientSecrets.Clear();
+        client.ClientSecrets.Add(new Secret(issuer)
+        {
+            Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME,
+            Expiration = identityExpiration ?? certificateExpiration
+        });
+        client.ClientSecrets.Add(new Secret(communityId)
+        {
+            Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY,
+            Expiration = identityExpiration ?? certificateExpiration
+        });
+        client.ClientSecrets.Add(new Secret(Convert.ToBase64String(certificate.Export(X509ContentType.Cert)))
+        {
+            Type = UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE,
+            Expiration = certificateExpiration
+        });
+
+        return (issuer, communityId);
     }
 
     private static X509Certificate2 LoadPfx(string path)

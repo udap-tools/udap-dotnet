@@ -1,28 +1,7 @@
 {
   "profiles": {
-    "Udap.Idp.Admin": {
+    "Udap.Auth.Server.Admin": {
       "commandName": "Project",
-      "launchBrowser": true,
-      "environmentVariables": {
-        "GCPDeploy": "false",
-        "ASPNETCORE_ENVIRONMENT": "Development"
-      },
-      "dotnetRunMessages": true,
-      "applicationUrl": "http://udap-auth-admin.dev.localhost:5253"
-    },
-    "Udap.Idp.Admin.GCP": {
-      "commandName": "Project",
-      "launchBrowser": true,
-      "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development",
-        "GCPDeploy": "true"
-      },
-      "dotnetRunMessages": true,
-      "applicationUrl": "http://udap-auth-admin.dev.localhost:5253"     
-    },   
-    "/seed": {
-      "commandName": "Project",
-      "commandLineArgs": "/seed ../../../../../_tests/Udap.PKI.Generator/certstores",
       "launchBrowser": true,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
@@ -37,19 +16,8 @@
       "publishAllPorts": true,
       "useSSL": false,
       "environmentVariables": {
-        "ASPNETCORE_URLS": "http://*:8080",
-        "GCPDeploy": "false"
-      }
-    },
-    "Docker_GCP": {
-      "commandName": "Docker",
-      "launchBrowser": true,
-      "launchUrl": "{Scheme}://{ServiceHost}:{ServicePort}",
-      "publishAllPorts": true,
-      "useSSL": false,
-      "environmentVariables": {
-        "ASPNETCORE_URLS": "http://*:8080",
-        "GCPDeploy": "true"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://*:8080"
       }
     },
     "WSL": {

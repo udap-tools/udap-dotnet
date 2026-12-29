@@ -29,6 +29,7 @@
     <ProjectReference Include="..\Tefca.Proxy.Server\Tefca.Proxy.Server.csproj" />
     <ProjectReference Include="..\mTLS.Proxy.Server\mTLS.Proxy.Server.csproj" />
     <ProjectReference Include="..\Udap.Auth.Server.Admin\Udap.Auth.Server.Admin.csproj" />
+    <ProjectReference Include="..\Udap.Idp.Admin\Udap.Idp.Admin.csproj" />
   </ItemGroup>
 
 </Project>

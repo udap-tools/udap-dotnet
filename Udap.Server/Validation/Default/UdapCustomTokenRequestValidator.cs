@@ -17,6 +17,7 @@ using Udap.Model;
 using Udap.Model.UdapAuthenticationExtensions;
 using Udap.Server.Configuration;
 using Udap.Server.Storage;
+using Udap.Server.Storage.Extensions;
 using Udap.Server.Storage.Stores;
 
 namespace Udap.Server.Validation.Default;
@@ -115,13 +116,8 @@ public class UdapCustomTokenRequestValidator : ICustomTokenRequestValidator
             extensions = ReadPushedExtensions(pushedExtensionsJson);
         }
 
-        var communityId = request.Client.ClientSecrets
-            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)
-            ?.Value;
-
-        var sanUri = request.Client.ClientSecrets
-            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
-            ?.Value;
+        var communityId = request.Client.GetUdapCommunityId();
+        var sanUri = request.Client.GetUdapIssuer();
 
         var extensionContext = new UdapAuthorizationExtensionValidationContext
         {
@@ -253,9 +249,7 @@ public class UdapCustomTokenRequestValidator : ICustomTokenRequestValidator
             return;
         }
 
-        var communityId = request.Client.ClientSecrets
-            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)
-            ?.Value;
+        var communityId = request.Client.GetUdapCommunityId();
 
         if (string.IsNullOrEmpty(communityId))
         {
@@ -306,7 +300,6 @@ public class UdapCustomTokenRequestValidator : ICustomTokenRequestValidator
 
     private static bool IsUdapClient(ValidatedTokenRequest request)
     {
-        return request.Client.ClientSecrets
-            .Any(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME);
+        return request.Client.IsUdapClient();
     }
 }

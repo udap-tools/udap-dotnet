@@ -228,8 +228,7 @@ public class X5cIssuingIntermediateTests
     private static string? ClientCommunity(UdapAuthServerPipeline pipeline, string clientId)
     {
         var client = pipeline.Clients.Single(c => c.ClientId == clientId);
-        var communityId = client.ClientSecrets
-            .Single(s => s.Type == Udap.Server.Storage.UdapServerConstants.SecretTypes.UDAP_COMMUNITY).Value;
+        var communityId = client.Properties[Udap.Server.Storage.UdapServerConstants.ClientPropertyConstants.CommunityId];
 
         return pipeline.Communities.Single(c => c.Id.ToString() == communityId).Name;
     }

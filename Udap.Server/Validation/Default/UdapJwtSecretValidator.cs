@@ -154,7 +154,11 @@ public class UdapJwtSecretValidator : ISecretValidator
             ValidAlgorithms =
             [
                 UdapConstants.SupportedAlgorithm.RS256, UdapConstants.SupportedAlgorithm.RS384,
-                UdapConstants.SupportedAlgorithm.ES256, UdapConstants.SupportedAlgorithm.ES384
+                UdapConstants.SupportedAlgorithm.ES256, UdapConstants.SupportedAlgorithm.ES384,
+                // Only an ML-DSA key can produce these, and only a client whose certificate chains to one of
+                // the community's anchors gets this far.
+                UdapConstants.SupportedAlgorithm.MLDSA44, UdapConstants.SupportedAlgorithm.MLDSA65,
+                UdapConstants.SupportedAlgorithm.MLDSA87
             ],
 
             ClockSkew = ClockSkew,
@@ -276,61 +280,32 @@ public class UdapJwtSecretValidator : ISecretValidator
             return fail;
         }
 
-        IList<X509Certificate2>? certChainList;
-        // Duende removes expired secrets before calling this validator, so this list may be
-        // missing the UDAP_SAN_URI_ISS_NAME / UDAP_COMMUNITY secrets even though they exist.
-        var secretList = secrets.ToList();
+        // Duende hands this validator only the client's non-expired secrets, and not the client. The
+        // registration (issuer, community, current certificate thumbprint) is read from the store instead,
+        // so it does not disappear when a secret expires.
+        UdapClientRegistration? registration;
+        IList<X509Certificate2>? certChainList = null;
 
         try
         {
-            certChainList = await secretList.GetUdapChainsAsync(_clientStore);
+            registration = await ResolveRegistrationAsync(parsedSecret.Id, secrets, ct);
 
-            if (certChainList == null || certChainList.Count == 0)
+            if (registration is { Issuer: not null, CommunityId: not null })
             {
-                //
-                // Self-heal: the client's UDAP identity secrets have expired (typically the client
-                // certificate was renewed and the registration was updated or never re-registered).
-                // Roll the stored secrets forward to the certificate presented in this assertion.
-                // The presented certificate is fully chain-validated below before success is returned.
-                //
-                _logger.LogInformation(
-                    "UDAP identity secrets are missing or expired for client_id: {ClientId}. Attempting secret rollover.",
-                    parsedSecret.Id);
-
-                // Rollover saves the presented certificate, so it must chain to a trusted anchor first. The full
-                // validation against the client's own community still runs below.
-                if (!await IsTrustedByAnEnabledAnchorAsync(parsedSecret.Id, endCertificate, ct))
-                {
-                    _logger.LogError(
-                        "Certificate presented for secret rollover is not trusted by any enabled anchor for client_id: {ClientId}",
-                        parsedSecret.Id);
-                    SetErrorDescription("Certificate chain validation failed");
-                    return fail;
-                }
-
-                var rolledSecrets = await _clientStore.RolloverClientSecrets(udapSecret, ct);
-
-                if (rolledSecrets == null || rolledSecrets.Count == 0)
-                {
-                    _logger.LogWarning("Could not roll secrets for client_id: {ClientId}", parsedSecret.Id);
-                }
-                else
-                {
-                    secretList = rolledSecrets.ToList();
-                    certChainList = await secretList.GetUdapChainsAsync(_clientStore);
-                }
+                // Anchors and intermediates of the client's own community only, and only enabled ones.
+                certChainList = (await _clientStore.GetCommunityCertificates(registration.CommunityId.Value, ct))?.ToList();
             }
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Could not resolve secrets for client_id: {ClientId}", parsedSecret.Id);
-            SetErrorDescription("Could not resolve client registration secrets");
+            _logger.LogError(e, "Could not resolve the registration of client_id: {ClientId}", parsedSecret.Id);
+            SetErrorDescription("Could not resolve client registration");
             return fail;
         }
 
-        if (certChainList == null || certChainList.Count == 0)
+        if (registration == null || certChainList == null || certChainList.Count == 0)
         {
-            var description = DescribeMissingTrustAnchors(secretList);
+            var description = DescribeMissingTrustAnchors(registration);
             _logger.LogError("{Description} for client_id: {ClientId}", description, parsedSecret.Id);
             SetErrorDescription(description);
             return fail;
@@ -339,9 +314,7 @@ public class UdapJwtSecretValidator : ISecretValidator
         // The certificate must be this client's: UDAP JWT-Based Client Authentication section 6.3 requires
         // a uniformResourceIdentifier SAN equal to the issuer the client registered with. A certificate that
         // only chains to the same community belongs to some other client.
-        var registeredIssuer = secretList
-            .FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME)
-            ?.Value;
+        var registeredIssuer = registration.Issuer;
 
         if (registeredIssuer == null || !endCertificate.HasUriSubjectAltName(registeredIssuer))
         {
@@ -355,7 +328,7 @@ public class UdapJwtSecretValidator : ISecretValidator
 
         // Communities an ICommunityX5cPolicy claims build the chain from the x5c intermediates and the
         // community's configured intermediates only, never from AIA, and x5c must carry the issuing intermediate.
-        var communityName = await GetCommunityNameAsync(secretList, parsedSecret.Id, ct);
+        var communityName = await GetCommunityNameAsync(registration, ct);
 
         // With an x5c policy registered, a client whose community cannot be resolved might belong to a policy
         // community, so it is rejected rather than validated without the policy. Servers without a policy skip this.
@@ -394,7 +367,7 @@ public class UdapJwtSecretValidator : ISecretValidator
             intermediates,
             new X509Certificate2Collection(certChainList.ToRootCertArray()),
             anchors: null,
-            communityName: await ResolveCommunityNameForChainPolicyAsync(secretList, ct),
+            communityName: await ResolveCommunityNameForChainPolicyAsync(registration, ct),
             allowAiaDownload: !issuingIntermediateRequired,
             ct);
 
@@ -409,7 +382,77 @@ public class UdapJwtSecretValidator : ISecretValidator
             return FailMissingIssuingIntermediate(parsedSecret.Id, communityName, fail);
         }
 
+        // Only now, with every check passed, is the certificate recorded as the client's.
+        await RecordCertificateAsync(registration, endCertificate, ct);
+        await RecordUseAsync(registration.ClientId, ct);
+
         return success;
+    }
+
+    /// <summary>
+    /// Reads the client's registration from the store, which also sees expired secrets.
+    /// </summary>
+    private async Task<UdapClientRegistration?> ResolveRegistrationAsync(string clientId, IEnumerable<Secret> secrets, CancellationToken ct)
+    {
+        var registration = await _clientStore.GetUdapRegistration(clientId, ct);
+
+        if (registration is { Issuer: not null, CommunityId: not null })
+        {
+            return registration;
+        }
+
+        // Legacy fallback, remove with the legacy secret types: a store that cannot read the client back
+        // still has its issuer and community in the secrets Duende passed, while those have not expired.
+        var fromSecrets = new Duende.IdentityServer.Models.Client { ClientId = clientId, ClientSecrets = secrets.ToList() }.ToUdapRegistration();
+
+        return fromSecrets is { Issuer: not null, CommunityId: not null } ? fromSecrets : registration;
+    }
+
+    /// <summary>
+    /// Records a fully validated certificate as the client's current one when it is not already: the client
+    /// renewed its certificate, its thumbprint secret is missing or expired, or the client is still stored in
+    /// the legacy layout. Authentication has succeeded by now, so a store failure is logged, not returned.
+    /// </summary>
+    private async Task RecordCertificateAsync(UdapClientRegistration registration, X509Certificate2 certificate, CancellationToken ct)
+    {
+        var isCurrent = !registration.IsLegacyLayout
+                        && string.Equals(registration.CertificateThumbprint, certificate.GetUdapThumbprint(), StringComparison.OrdinalIgnoreCase)
+                        && registration.CertificateExpiration > DateTime.UtcNow;
+
+        if (isCurrent)
+        {
+            return;
+        }
+
+        try
+        {
+            if (await _clientStore.RecordClientCertificate(registration.ClientId, certificate, registration.CommunityId, ct))
+            {
+                _logger.LogInformation(
+                    "Recorded certificate {Thumbprint} as the current certificate of client_id: {ClientId}",
+                    certificate.GetUdapThumbprint(), registration.ClientId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not record the certificate of client_id: {ClientId}", registration.ClientId);
+        }
+    }
+
+    /// <summary>
+    /// Notes that the client authenticated. Authentication has succeeded by now, so a store failure is logged,
+    /// not returned.
+    /// </summary>
+    private async Task RecordUseAsync(string clientId, CancellationToken ct)
+    {
+        try
+        {
+            await _clientStore.RecordClientUse(clientId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not record the use of client_id: {ClientId}", clientId);
+        }
     }
 
     private SecretValidationResult FailMissingIssuingIntermediate(string clientId, string? communityName, SecretValidationResult fail)
@@ -421,14 +464,14 @@ public class UdapJwtSecretValidator : ISecretValidator
         return fail;
     }
 
-    private async Task<string?> GetCommunityNameAsync(IReadOnlyCollection<Secret> secretList, string clientId, CancellationToken ct)
+    private async Task<string?> GetCommunityNameAsync(UdapClientRegistration registration, CancellationToken ct)
     {
         if (!_x5cPolicies.Any())
         {
             return null;
         }
 
-        var communityId = secretList.FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)?.Value;
+        var communityId = registration.CommunityId?.ToString();
 
         if (string.IsNullOrEmpty(communityId))
         {
@@ -441,46 +484,23 @@ public class UdapJwtSecretValidator : ISecretValidator
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not resolve the community name of community id {CommunityId} for client_id: {ClientId}", communityId, clientId);
+            _logger.LogWarning(ex, "Could not resolve the community name of community id {CommunityId} for client_id: {ClientId}", communityId, registration.ClientId);
             return null;
         }
-    }
-
-    /// <summary>
-    /// <c>true</c> when <paramref name="certificate"/> chains to one of the server's enabled trust anchors.
-    /// </summary>
-    private async Task<bool> IsTrustedByAnEnabledAnchorAsync(string clientId, X509Certificate2 certificate, CancellationToken ct)
-    {
-        var anchorCertificates = await _clientStore.GetAnchorsCertificates(null, ct);
-
-        if (anchorCertificates == null || anchorCertificates.Count == 0)
-        {
-            return false;
-        }
-
-        var result = await _trustChainValidator.IsTrustedCertificateAsync(
-            clientId,
-            certificate,
-            await _clientStore.GetIntermediateCertificates(ct),
-            anchorCertificates,
-            await _clientStore.GetAnchors(null, ct),
-            ct);
-
-        return result.IsValid;
     }
 
     /// <summary>
     /// Resolves the client's community name so a per-community chain-length limit can be applied.
     /// The lookup is skipped when no community has its own limit.
     /// </summary>
-    private async Task<string?> ResolveCommunityNameForChainPolicyAsync(IReadOnlyCollection<Secret> secretList, CancellationToken ct)
+    private async Task<string?> ResolveCommunityNameForChainPolicyAsync(UdapClientRegistration registration, CancellationToken ct)
     {
         if (_trustChainValidator.Options?.HasCommunityLimits != true)
         {
             return null;
         }
 
-        var communityId = secretList.FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)?.Value;
+        var communityId = registration.CommunityId?.ToString();
 
         if (string.IsNullOrEmpty(communityId))
         {
@@ -493,18 +513,15 @@ public class UdapJwtSecretValidator : ISecretValidator
     /// <summary>
     /// Explains why no trust anchors could be resolved, so the client can act on the error_description.
     /// </summary>
-    private static string DescribeMissingTrustAnchors(IReadOnlyCollection<Secret> secretList)
+    private static string DescribeMissingTrustAnchors(UdapClientRegistration? registration)
     {
-        var hasIssuer = secretList.Any(s => s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME);
-        var community = secretList.FirstOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_COMMUNITY)?.Value;
-
-        if (!hasIssuer || community == null)
+        if (registration?.Issuer == null || registration.CommunityId == null)
         {
-            return "Client registration has no valid UDAP community secrets (missing or expired) and they could not be " +
-                   "rolled forward. Cancel the registration and register again with the current client certificate";
+            return "Client registration has no UDAP issuer and community. " +
+                   "Cancel the registration and register again with the current client certificate";
         }
 
-        return $"No trust anchors are configured for the client's community (community id {community}). " +
+        return $"No trust anchors are configured for the client's community (community id {registration.CommunityId}). " +
                "Contact the authorization server administrator";
     }
 

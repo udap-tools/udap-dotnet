@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Duende.IdentityModel;
 using Duende.IdentityServer;
 using Duende.IdentityServer.Events;
 using Duende.IdentityServer.Models;
@@ -112,6 +114,14 @@ public class Index : PageModel
                 {
                     DisplayName = user.Username
                 };
+
+                // The user's assurance level goes into the session; IdentityServer copies acr from there into
+                // every ID token it issues for this sign-in.
+                var acr = AssuranceLevels.Of(user.Claims);
+                if (acr != null)
+                {
+                    isuser.AdditionalClaims.Add(new Claim(JwtClaimTypes.AuthenticationContextClassReference, acr));
+                }
 
                 await HttpContext.SignInAsync(isuser, props);
 

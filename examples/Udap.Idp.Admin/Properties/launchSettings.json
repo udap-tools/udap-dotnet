@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "Udap.Idp.Admin": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "http://udap-idp-admin.dev.localhost:5254"
+    }
+  }
+}

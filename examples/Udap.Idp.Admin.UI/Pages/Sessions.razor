@@ -1,0 +1,98 @@
+@page "/Sessions"
+@inject IIdpAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Sessions - @IdpAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Sessions</h1>
+    <p>Who is signed in at this identity provider. A session ends when it expires or the user signs out.</p>
+</header>
+
+<LoadState What="sessions" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var now = Time.GetUtcNow().UtcDateTime;
+    var shown = _sessions.Items.Where(Matches).ToList();
+
+    @if (_sessions.Truncated)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false">
+            Showing the @_sessions.Items.Count most recently used of @_sessions.Total sessions.
+        </FluentMessageBar>
+    }
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="User, subject or session" Label="Search sessions" />
+        <span class="page-count">@(shown.Count == _sessions.Items.Count ? IdpAdminUI.Count(_sessions.Total, "session", "sessions") : $"{shown.Count} of {_sessions.Items.Count}")</span>
+    </div>
+
+    @if (shown.Count == 0)
+    {
+        <div class="sg-rows">
+            <div class="sg-empty">@(_sessions.Items.Count == 0 ? "Nobody is signed in, and no ended session is still stored." : "No session matches that search.")</div>
+        </div>
+    }
+    else
+    {
+        <div class="sg-grid">
+            <FluentDataGrid Items="@shown.AsQueryable()" Pagination="@_pagination" ResizableColumns="false" MultiLine="true" TGridItem="UserSession"
+                            GridTemplateColumns="minmax(12rem, 1.4fr) minmax(12rem, 1.3fr) 10.5rem 10.5rem 10.5rem 7.5rem">
+                <TemplateColumn Title="User" Sortable="true" SortBy="@ByUser">
+                    @(context.DisplayName ?? context.SubjectId)
+                    @if (context.DisplayName != null)
+                    {
+                        <span class="sg-row-under mono">@context.SubjectId</span>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="Session">
+                    <span class="mono">@context.SessionId</span>
+                    <span class="sg-row-under">@context.Scheme</span>
+                </TemplateColumn>
+                <TemplateColumn Title="Started (UTC)" Sortable="true" SortBy="@ByCreated">@IdpAdminUI.Utc(context.Created)</TemplateColumn>
+                <TemplateColumn Title="Last used (UTC)" Sortable="true" SortBy="@ByRenewed">@IdpAdminUI.Utc(context.Renewed)</TemplateColumn>
+                <TemplateColumn Title="Expires (UTC)">@(context.Expires == null ? "Never" : IdpAdminUI.Utc(context.Expires))</TemplateColumn>
+                <TemplateColumn Title="Status"><StatusTag Status="@(context.IsActive(now) ? "Active" : "Ended")" /></TemplateColumn>
+            </FluentDataGrid>
+            @if (shown.Count > _pagination.ItemsPerPage)
+            {
+                <FluentPaginator State="@_pagination" />
+            }
+        </div>
+    }
+}
+
+@code {
+    private static readonly GridSort<UserSession> ByUser = GridSort<UserSession>.ByAscending(s => s.DisplayName ?? s.SubjectId);
+    private static readonly GridSort<UserSession> ByCreated = GridSort<UserSession>.ByDescending(s => s.Created);
+    private static readonly GridSort<UserSession> ByRenewed = GridSort<UserSession>.ByDescending(s => s.Renewed);
+
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 25 };
+    private Listing<UserSession> _sessions = new();
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _sessions = await Data.GetSessions();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private bool Matches(UserSession session) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(session.DisplayName) || Contains(session.SubjectId) || Contains(session.SessionId);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

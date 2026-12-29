@@ -28,6 +28,21 @@ var builder = WebApplication.CreateBuilder(args);
 var connStrName = Environment.GetEnvironmentVariable("ConnStrName");
 var connectionString = builder.Configuration.GetConnectionString(connStrName);
 
+// A database whose migrations history is not in EF's default table (public."__EFMigrationsHistory") names its
+// table here, so that "dotnet ef migrations script --idempotent" checks and records migrations in that table.
+var historyTable = Environment.GetEnvironmentVariable("MigrationsHistoryTable");
+var historySchema = Environment.GetEnvironmentVariable("MigrationsHistorySchema");
+
+void Migrations(Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure.NpgsqlDbContextOptionsBuilder sql)
+{
+    sql.MigrationsAssembly(typeof(Program).Assembly.FullName);
+
+    if (!string.IsNullOrWhiteSpace(historyTable))
+    {
+        sql.MigrationsHistoryTable(historyTable, string.IsNullOrWhiteSpace(historySchema) ? null : historySchema);
+    }
+}
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new UdapConfigurationStoreOptions());
 
@@ -35,20 +50,20 @@ builder.Services.AddSingleton(new UdapConfigurationStoreOptions());
 builder.Services.AddUdapDbContext(options =>
 {
     options.UdapDbContext = db => db
-        .UseNpgsql(connStrName, sql => sql.MigrationsAssembly(typeof(Program).Assembly.FullName));
+        .UseNpgsql(connStrName, Migrations);
 });
 
 
 builder.Services.AddOperationalDbContext<NpgsqlPersistedGrantDbContext>(options =>
 {
     options.ConfigureDbContext = db => db
-        .UseNpgsql(connectionString, sql => sql.MigrationsAssembly(typeof(Program).Assembly.FullName));
+        .UseNpgsql(connectionString, Migrations);
 });
 
 builder.Services.AddConfigurationDbContext<NpgsqlConfigurationDbContext>(options =>
 {
     options.ConfigureDbContext = db => db
-        .UseNpgsql(connectionString, sql => sql.MigrationsAssembly(typeof(Program).Assembly.FullName));
+        .UseNpgsql(connectionString, Migrations);
 });
 
 

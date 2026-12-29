@@ -11,6 +11,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using System.Security.Cryptography.X509Certificates;
 using Duende.IdentityServer.Models;
+using Udap.Model.Statement;
 
 namespace Udap.Server.Extensions;
 
@@ -34,7 +35,7 @@ public static class ParsedSecretExtensions
 #else
         var certificate = new X509Certificate2(Convert.FromBase64String(x5cArray[0]));
 #endif
-        if (certificate.PublicKey.GetRSAPublicKey() != null)
+        if (certificate.PublicKey.GetRSAPublicKey() != null || MlDsaSigningAlgorithm.ForCertificate(certificate) != null)
         {
             return [new X509SecurityKey(certificate)];
         }

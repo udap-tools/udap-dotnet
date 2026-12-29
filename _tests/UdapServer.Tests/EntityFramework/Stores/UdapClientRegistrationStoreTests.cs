@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Udap.Server.Storage;
 using Udap.Server.Storage.DbContexts;
+using Udap.Server.Storage.Extensions;
 using Udap.Server.Storage.Options;
 using Udap.Server.Storage.Stores;
 
@@ -41,17 +42,15 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
             ClientId = "test_client",
             ClientName = "Test Client",
             RedirectUris = ["http://localhost"],
+            PostLogoutRedirectUris = ["http://localhost/signed-out"],
             AllowedGrantTypes = new List<string>
             {
                 GrantType.AuthorizationCode
             },
-            ClientSecrets = new List<Secret>
-            {
-                new Secret("http://localhost"){ Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME},
-                new Secret("http://community_1"){ Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY}
-            },
             Properties = new Dictionary<string, string>
             {
+                {UdapServerConstants.ClientPropertyConstants.Issuer, "http://localhost"},
+                {UdapServerConstants.ClientPropertyConstants.CommunityId, "http://community_1"},
                 {UdapServerConstants.ClientPropertyConstants.Organization, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap},
                 {UdapServerConstants.ClientPropertyConstants.DataHolder, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap}
             }
@@ -66,17 +65,75 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
         Assert.NotNull(client);
         Assert.Equal(testClient.ClientId, client.ClientId);
         Assert.Equal("http://localhost", client.RedirectUris.Single());
+        // Updated is the last time the client registered again: none yet.
+        Assert.Null(await context.Clients.Where(c => c.ClientId == testClient.ClientId).Select(c => c.Updated).SingleAsync());
 
         //
         // Re-register with different RedirectUrl
         //
+        var before = DateTime.UtcNow;
         testClient.RedirectUris = ["http://localhost2"];
+        testClient.PostLogoutRedirectUris = ["http://localhost2/signed-out"];
         result = await store.UpsertClient(testClient);
         Assert.True(result);
+        Assert.Equal("http://localhost2/signed-out", await context.Clients
+            .Where(c => c.ClientId == testClient.ClientId)
+            .SelectMany(c => c.PostLogoutRedirectUris)
+            .Select(u => u.PostLogoutRedirectUri)
+            .SingleAsync());
+        var updated = await context.Clients.Where(c => c.ClientId == testClient.ClientId).Select(c => c.Updated).SingleAsync();
+        Assert.NotNull(updated);
+        Assert.InRange(updated.Value, before.AddSeconds(-1), DateTime.UtcNow.AddSeconds(1));
         client = await store.GetClient(testClient);
         Assert.NotNull(client);
         Assert.Equal(testClient.ClientId, client.ClientId);
         Assert.Equal("http://localhost2", client.RedirectUris.Single());
+    }
+
+    [Theory]
+    [MemberData(nameof(TestDatabaseProviders))]
+    public async Task RecordClientUse_StampsLastAccessed_AtMostOnceAnHour(DbContextOptions<UdapDbContext> options)
+    {
+        var clientId = $"used_client_{Guid.NewGuid():N}";
+
+        await using var context = new UdapDbContext(options);
+        var store = new UdapClientRegistrationStore(context, Substitute.For<ILogger<UdapClientRegistrationStore>>());
+        await store.UpsertClient(new Client
+        {
+            ClientId = clientId,
+            ClientName = "Used Client",
+            AllowedGrantTypes = [GrantType.ClientCredentials],
+            Properties = new Dictionary<string, string>
+            {
+                {UdapServerConstants.ClientPropertyConstants.Issuer, $"https://{clientId}.example.com"},
+                {UdapServerConstants.ClientPropertyConstants.CommunityId, "http://community_1"}
+            }
+        });
+
+        Task<DateTime?> LastAccessed() =>
+            context.Clients.AsNoTracking().Where(c => c.ClientId == clientId).Select(c => c.LastAccessed).SingleAsync();
+
+        Assert.Null(await LastAccessed());
+
+        var before = DateTime.UtcNow;
+        await store.RecordClientUse(clientId);
+        var first = await LastAccessed();
+        Assert.NotNull(first);
+        Assert.InRange(first.Value, before.AddSeconds(-1), DateTime.UtcNow.AddSeconds(1));
+
+        // Used again right away: nothing is written.
+        await store.RecordClientUse(clientId);
+        Assert.Equal(first, await LastAccessed());
+
+        // Another server instance wrote it long ago: this one writes again.
+        await context.Clients.Where(c => c.ClientId == clientId)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.LastAccessed, DateTime.UtcNow.AddHours(-2)));
+        await new UdapClientRegistrationStore(context, Substitute.For<ILogger<UdapClientRegistrationStore>>())
+            .RecordClientUse(clientId);
+        // The process-wide note of the first write still holds, so the stale value stays until the hour is up.
+        Assert.True(await LastAccessed() < before);
+
+        await store.RecordClientUse("no_such_client");
     }
 
     [Theory]
@@ -145,13 +202,10 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
                 ClientId = $"concurrent_{Guid.NewGuid():N}",
                 ClientName = "Concurrent Client",
                 AllowedGrantTypes = new List<string> { GrantType.ClientCredentials },
-                ClientSecrets = new List<Secret>
-                {
-                    new Secret(issuer) { Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME },
-                    new Secret("http://community_1") { Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY }
-                },
                 Properties = new Dictionary<string, string>
                 {
+                    {UdapServerConstants.ClientPropertyConstants.Issuer, issuer},
+                    {UdapServerConstants.ClientPropertyConstants.CommunityId, "http://community_1"},
                     { UdapServerConstants.ClientPropertyConstants.Organization, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap },
                     { UdapServerConstants.ClientPropertyConstants.DataHolder, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap }
                 }
@@ -161,8 +215,8 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
         Assert.Single(results, created => !created);
 
         await using var verify = new UdapDbContext(options);
-        Assert.Equal(1, await verify.Clients.CountAsync(c => c.ClientSecrets.Any(s =>
-            s.Type == UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME && s.Value == issuer)));
+        Assert.Equal(1, await verify.Clients.CountAsync(c => c.Properties.Any(p =>
+            p.Key == UdapServerConstants.ClientPropertyConstants.Issuer && p.Value == issuer)));
     }
 
     [Theory]
@@ -178,13 +232,10 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
             {
                 GrantType.AuthorizationCode
             },
-            ClientSecrets = new List<Secret>
-            {
-                new Secret("http://localhost") { Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME },
-                new Secret("http://community_1") { Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY }
-            },
             Properties = new Dictionary<string, string>
             {
+                {UdapServerConstants.ClientPropertyConstants.Issuer, "http://localhost"},
+                {UdapServerConstants.ClientPropertyConstants.CommunityId, "http://community_1"},
                 {UdapServerConstants.ClientPropertyConstants.Organization, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap},
                 {UdapServerConstants.ClientPropertyConstants.DataHolder, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap}
             }
@@ -199,13 +250,10 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
             {
                 GrantType.AuthorizationCode
             },
-            ClientSecrets = new List<Secret>
-            {
-                new Secret("http://localhost"){ Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME},
-                new Secret("http://community_2"){ Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY}
-            },
             Properties = new Dictionary<string, string>
             {
+                {UdapServerConstants.ClientPropertyConstants.Issuer, "http://localhost"},
+                {UdapServerConstants.ClientPropertyConstants.CommunityId, "http://community_2"},
                 {UdapServerConstants.ClientPropertyConstants.Organization, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap},
                 {UdapServerConstants.ClientPropertyConstants.DataHolder, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap}
             }
@@ -268,25 +316,26 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
     public async Task RegisterWithCertificateAndUpdateOnReRegistration(DbContextOptions<UdapDbContext> options)
     {
         using var cert1 = CreateSelfSignedCert("CN=TestClient1");
-        var cert1Base64 = Convert.ToBase64String(cert1.Export(X509ContentType.Cert));
 
-        var testClient = new Client
+        Client Registration(X509Certificate2 certificate) => new()
         {
             ClientId = "test_client_cert",
             ClientName = "Test Client With Cert",
             AllowedGrantTypes = new List<string> { GrantType.ClientCredentials },
             ClientSecrets = new List<Secret>
             {
-                new Secret("http://localhost") { Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME, Expiration = cert1.NotAfter },
-                new Secret("1") { Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY, Expiration = cert1.NotAfter },
-                new Secret(cert1Base64) { Type = UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE, Expiration = cert1.NotAfter }
+                new Secret(certificate.GetUdapThumbprint()) { Type = UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT, Expiration = certificate.NotAfter.ToUniversalTime() }
             },
             Properties = new Dictionary<string, string>
             {
+                { UdapServerConstants.ClientPropertyConstants.Issuer, "http://localhost/cert" },
+                { UdapServerConstants.ClientPropertyConstants.CommunityId, "1" },
                 { UdapServerConstants.ClientPropertyConstants.Organization, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap },
                 { UdapServerConstants.ClientPropertyConstants.DataHolder, UdapServerConstants.ClientPropertyConstants.DefaultOrgMap }
             }
         };
+
+        var testClient = Registration(cert1);
 
         // Initial registration
         await using (var context = new UdapDbContext(options))
@@ -294,48 +343,54 @@ public class UdapClientRegistrationStoreTests : StorageFixture<UdapClientRegistr
             var store = new UdapClientRegistrationStore(context, Substitute.For<ILogger<UdapClientRegistrationStore>>());
             var result = await store.UpsertClient(testClient);
             Assert.False(result);
+            Assert.True(await store.RecordClientCertificate(testClient.ClientId, cert1, 1));
         }
 
-        // Verify certificate was stored
+        // Verify certificate was stored: its thumbprint as the secret, the certificate as a row
         await using (var context = new UdapDbContext(options))
         {
             var entity = await context.Clients
                 .Include(c => c.ClientSecrets)
                 .SingleAsync(c => c.ClientId == testClient.ClientId);
 
-            var certSecret = entity.ClientSecrets.SingleOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE);
-            Assert.NotNull(certSecret);
-            Assert.Equal(cert1Base64, certSecret.Value);
+            var thumbprintSecret = Assert.Single(entity.ClientSecrets);
+            Assert.Equal(UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT, thumbprintSecret.Type);
+            Assert.Equal(cert1.GetUdapThumbprint(), thumbprintSecret.Value);
+
+            var row = await context.ClientCertificates.SingleAsync(c => c.ClientId == testClient.ClientId);
+            Assert.True(row.IsCurrent);
+            Assert.Equal(cert1.RawData, X509Certificate2.CreateFromPem(row.Certificate).RawData);
         }
 
         // Re-register with a new certificate
         using var cert2 = CreateSelfSignedCert("CN=TestClient2");
-        var cert2Base64 = Convert.ToBase64String(cert2.Export(X509ContentType.Cert));
-
-        testClient.ClientSecrets = new List<Secret>
-        {
-            new Secret("http://localhost") { Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME, Expiration = cert2.NotAfter },
-            new Secret("1") { Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY, Expiration = cert2.NotAfter },
-            new Secret(cert2Base64) { Type = UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE, Expiration = cert2.NotAfter }
-        };
 
         await using (var context = new UdapDbContext(options))
         {
             var store = new UdapClientRegistrationStore(context, Substitute.For<ILogger<UdapClientRegistrationStore>>());
-            var result = await store.UpsertClient(testClient);
+            var result = await store.UpsertClient(Registration(cert2));
             Assert.True(result);
+            Assert.True(await store.RecordClientCertificate(testClient.ClientId, cert2, 1));
         }
 
-        // Verify certificate was updated
+        // Verify certificate was updated, and the first one kept as history
         await using (var context = new UdapDbContext(options))
         {
             var entity = await context.Clients
                 .Include(c => c.ClientSecrets)
                 .SingleAsync(c => c.ClientId == testClient.ClientId);
 
-            var certSecret = entity.ClientSecrets.SingleOrDefault(s => s.Type == UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE);
-            Assert.NotNull(certSecret);
-            Assert.Equal(cert2Base64, certSecret.Value);
+            var thumbprintSecret = Assert.Single(entity.ClientSecrets);
+            Assert.Equal(cert2.GetUdapThumbprint(), thumbprintSecret.Value);
+            Assert.Equal(cert2.NotAfter.ToUniversalTime(), thumbprintSecret.Expiration);
+
+            var rows = await context.ClientCertificates.Where(c => c.ClientId == testClient.ClientId).ToListAsync();
+            Assert.Equal(2, rows.Count);
+            Assert.Equal(cert2.GetUdapThumbprint(), Assert.Single(rows, r => r.IsCurrent).Thumbprint);
+
+            var retired = Assert.Single(rows, r => !r.IsCurrent);
+            Assert.Equal(cert1.GetUdapThumbprint(), retired.Thumbprint);
+            Assert.NotNull(retired.RetiredUtc);
         }
     }
 

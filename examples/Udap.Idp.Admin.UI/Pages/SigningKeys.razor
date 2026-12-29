@@ -1,0 +1,66 @@
+@page "/SigningKeys"
+@inject IIdpAdminData Data
+
+<PageTitle>Signing keys - @IdpAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Signing keys</h1>
+    <p>The keys the identity provider signs its tokens with. It makes and retires them by itself, and the key
+        material stays in the database.</p>
+</header>
+
+<LoadState What="signing keys" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    <div class="page-tools">
+        <span class="page-count">@IdpAdminUI.Count(_keys.Count, "key", "keys")</span>
+    </div>
+
+    @if (_keys.Count == 0)
+    {
+        <div class="sg-rows">
+            <div class="sg-empty">No key is stored. The identity provider makes its first key when it first signs a token.</div>
+        </div>
+    }
+    else
+    {
+        <div class="sg-grid">
+            <FluentDataGrid Items="@_keys.AsQueryable()" ResizableColumns="false" MultiLine="true" TGridItem="SigningKey"
+                            GridTemplateColumns="minmax(14rem, 2fr) 8rem 8rem 10.5rem minmax(10rem, 1fr)">
+                <TemplateColumn Title="Key ID"><span class="mono">@context.Id</span></TemplateColumn>
+                <TemplateColumn Title="Algorithm" Sortable="true" SortBy="@ByAlgorithm">@context.Algorithm</TemplateColumn>
+                <TemplateColumn Title="Use">@(context.Use ?? "signing")</TemplateColumn>
+                <TemplateColumn Title="Created (UTC)" Sortable="true" SortBy="@ByCreated">@IdpAdminUI.Utc(context.Created)</TemplateColumn>
+                <TemplateColumn Title="Stored as">
+                    @(context.IsX509Certificate ? "Certificate" : "Key")@(context.DataProtected ? ", encrypted" : ", not encrypted")
+                </TemplateColumn>
+            </FluentDataGrid>
+        </div>
+    }
+}
+
+@code {
+    private static readonly GridSort<SigningKey> ByAlgorithm = GridSort<SigningKey>.ByAscending(k => k.Algorithm);
+    private static readonly GridSort<SigningKey> ByCreated = GridSort<SigningKey>.ByDescending(k => k.Created);
+
+    private List<SigningKey> _keys = [];
+    private bool _loading = true;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _keys = await Data.GetSigningKeys();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

@@ -41,6 +41,12 @@ namespace Udap.Server
             /// </summary>
             public const string ExtensionsParameter = "udap_pushed_extensions";
 
+            /// <summary>
+            /// Entry the server adds to the stored pushed parameters when it has verified the ID token of a
+            /// <c>udap-user-id-token</c> extension object: the JSON of a <c>PushedUserIdentity</c>.
+            /// </summary>
+            public const string UserIdentityParameter = "udap_pushed_user_identity";
+
             /// <summary>Prefix of the request_uri values the PAR endpoint issues (RFC 9126).</summary>
             public const string RequestUriPrefix = "urn:ietf:params:oauth:request_uri:";
         }

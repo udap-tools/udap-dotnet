@@ -44,6 +44,7 @@ public class UdapDynamicClientRegistrationDocument : Dictionary<string, object>,
     private string? _jwtId;
     private string? _clientName;
     private ICollection<string>? _redirectUris = [];
+    private ICollection<string>? _postLogoutRedirectUris = [];
     private string? _logoUri;
     private ICollection<string>? _contacts = new HashSet<string>();
     private ICollection<string>? _grantTypes = new HashSet<string>();
@@ -307,6 +308,38 @@ public class UdapDynamicClientRegistrationDocument : Dictionary<string, object>,
             else
             {
                 this[UdapConstants.RegistrationDocumentValues.RedirectUris] = value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Where the authorization server may send the user's browser after the client asked it to end the user's
+    /// session (OpenID Connect RP-Initiated Logout 1.0, section 3.1). Optional.
+    /// </summary>
+    /// <remarks>
+    /// A logout request's <c>post_logout_redirect_uri</c> is honoured only when it is one of these.
+    /// </remarks>
+    [JsonPropertyName(UdapConstants.RegistrationDocumentValues.PostLogoutRedirectUris)]
+    public ICollection<string>? PostLogoutRedirectUris
+    {
+        get
+        {
+            if (_postLogoutRedirectUris != null && _postLogoutRedirectUris.Count == 0)
+            {
+                _postLogoutRedirectUris = GetIListClaims(UdapConstants.RegistrationDocumentValues.PostLogoutRedirectUris);
+            }
+            return _postLogoutRedirectUris;
+        }
+        set
+        {
+            _postLogoutRedirectUris = value;
+            if (value == null)
+            {
+                this.Remove(UdapConstants.RegistrationDocumentValues.PostLogoutRedirectUris);
+            }
+            else
+            {
+                this[UdapConstants.RegistrationDocumentValues.PostLogoutRedirectUris] = value;
             }
         }
     }
@@ -591,7 +624,8 @@ public class UdapDynamicClientRegistrationDocument : Dictionary<string, object>,
                         case UdapConstants.RegistrationDocumentValues.Contacts:
                         case UdapConstants.RegistrationDocumentValues.GrantTypes:
                         case UdapConstants.RegistrationDocumentValues.ResponseTypes:
-                        case UdapConstants.RegistrationDocumentValues.RedirectUris:    
+                        case UdapConstants.RegistrationDocumentValues.RedirectUris:
+                        case UdapConstants.RegistrationDocumentValues.PostLogoutRedirectUris:
 
                             knownClaimValueType.Add((string)jsonClaimValue);
                             continue;
@@ -614,6 +648,7 @@ public class UdapDynamicClientRegistrationDocument : Dictionary<string, object>,
                         break;
 
                     case UdapConstants.RegistrationDocumentValues.RedirectUris:
+                    case UdapConstants.RegistrationDocumentValues.PostLogoutRedirectUris:
                         var redirectUris = new List<string>() { (string)jsonClaimValue };
 
                         this[jsonClaimType] = redirectUris;

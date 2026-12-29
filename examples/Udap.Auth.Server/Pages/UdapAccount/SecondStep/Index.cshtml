@@ -1,0 +1,72 @@
+@page
+@model Udap.Auth.Server.Pages.UdapAccount.SecondStep.Index
+@{
+    ViewData["Title"] = "Second step";
+    var hasPasskey = Model.Status.Passkeys.Count != 0;
+}
+
+<div class="sc-single">
+    <section class="sc-stack" aria-labelledby="second-step-title">
+        <div class="sc-stack-sm">
+            <h1 id="second-step-title">One more step</h1>
+            <p class="sc-lede">Your password is right. Now confirm it's you.</p>
+        </div>
+
+        <partial name="_Errors" />
+
+        @if (hasPasskey)
+        {
+            <form method="post" asp-page-handler="Passkey" class="sc-panel sc-stack-sm" data-passkey-form>
+                <input type="hidden" asp-for="ReturnUrl" />
+                <input type="hidden" asp-for="Credential" data-passkey-credential />
+                <h2 class="sc-panel-title">Use your passkey</h2>
+                <p class="sc-small sc-muted">Your device asks for your fingerprint, face or PIN.</p>
+                <div class="sc-actions">
+                    <button type="button" class="sc-button" data-testid="second-step-passkey"
+                            data-passkey="get" data-options-url="@Url.Page("Index", "PasskeyOptions")">Use a passkey</button>
+                </div>
+                <p class="sc-small" role="status" data-passkey-status></p>
+            </form>
+        }
+
+        @if (Model.Status.HasAuthenticator)
+        {
+            <form method="post" asp-page-handler="Code" class="sc-login-form" novalidate>
+                <input type="hidden" asp-for="ReturnUrl" />
+                <div class="sc-field">
+                    <label asp-for="Code">Code from your authenticator app</label>
+                    <input class="sc-input" asp-for="Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*"
+                           maxlength="7" autofocus="@(!hasPasskey)" data-testid="second-step-code" />
+                    <span class="sc-small sc-muted">Six digits. A new one appears every 30 seconds.</span>
+                </div>
+                <div class="sc-actions">
+                    <button class="sc-button @(hasPasskey ? "sc-button--quiet" : null)" data-testid="second-step-submit">Continue</button>
+                </div>
+            </form>
+        }
+
+        @if (Model.Status.RecoveryCodesLeft > 0)
+        {
+            <details class="sc-disclosure" open="@(Model.RecoveryCode != null || ViewContext.HttpContext.Request.Query.ContainsKey("recovery"))">
+                <summary>Lost your phone or passkey? Use a recovery code</summary>
+                <form method="post" asp-page-handler="Recovery" class="sc-login-form" novalidate>
+                    <input type="hidden" asp-for="ReturnUrl" />
+                    <div class="sc-field">
+                        <label asp-for="RecoveryCode">Recovery code</label>
+                        <input class="sc-input" asp-for="RecoveryCode" autocomplete="off" autocapitalize="none" spellcheck="false" data-testid="second-step-recovery-code" />
+                        <span class="sc-small sc-muted">One of the codes you saved when you set this up. Each works once.</span>
+                    </div>
+                    <div class="sc-actions">
+                        <button class="sc-button sc-button--quiet" data-testid="second-step-recovery-submit">Use recovery code</button>
+                    </div>
+                </form>
+            </details>
+        }
+
+        <p class="sc-small"><a asp-page="/UdapAccount/Login/Index" asp-route-returnUrl="@Model.ReturnUrl">Sign in as someone else</a></p>
+    </section>
+</div>
+
+@section scripts {
+    <script src="~/js/passkeys.js" asp-append-version="true"></script>
+}

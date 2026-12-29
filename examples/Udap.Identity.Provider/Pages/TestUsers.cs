@@ -44,6 +44,8 @@ public class TestUsers
                         new Claim(JwtClaimTypes.EmailVerified, "true", ClaimValueTypes.Boolean),
                         // new Claim(JwtClaimTypes.WebSite, "http://alice.com"),
                         new Claim("hl7_identifier", "123e4567-e89b-12d3-a456-426614174000a"),
+                        // Alice's identity was proofed; her ID tokens say so in acr.
+                        new Claim(JwtClaimTypes.AuthenticationContextClassReference, AssuranceLevels.Ial2),
                         // new Claim(JwtClaimTypes.Address, JsonSerializer.Serialize(address), IdentityServerConstants.ClaimValueTypes.Json)
                     }
                 },
@@ -61,6 +63,8 @@ public class TestUsers
                         new Claim(JwtClaimTypes.Email, "BobSmith@email.com"),
                         new Claim(JwtClaimTypes.EmailVerified, "true", ClaimValueTypes.Boolean),
                         new Claim(JwtClaimTypes.WebSite, "http://bob.com"),
+                        // Bob's identity was not proofed.
+                        new Claim(JwtClaimTypes.AuthenticationContextClassReference, AssuranceLevels.Ial1),
                         new Claim(JwtClaimTypes.Address, JsonSerializer.Serialize(address), IdentityServerConstants.ClaimValueTypes.Json)
                     }
                 }

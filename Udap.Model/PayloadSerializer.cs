@@ -104,6 +104,11 @@ public static class PayloadSerializer
             return JsonSerializer.Deserialize<HL7B2BUserAuthorizationExtension>(json);
         }
 
+        if (key == UdapConstants.UdapAuthorizationExtensions.UdapUserIdToken)
+        {
+            return JsonSerializer.Deserialize<UdapUserIdTokenAuthorizationExtension>(json);
+        }
+
         // Default deserialization for unrecognized types
         return JsonSerializer.Deserialize<object>(json);
     }

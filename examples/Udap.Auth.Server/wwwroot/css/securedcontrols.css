@@ -254,6 +254,17 @@
     .sc-disclosure > summary::after { content: "+"; font-family: var(--sc-mono); font-size: 1.2rem; color: var(--sc-ink-soft); }
     .sc-disclosure[open] > summary::after { content: "\2212"; }
 
+    /* Sign-in security: the authenticator's QR code, its key, recovery codes, and the passkey list */
+    .sc-qr { width: 13rem; max-width: 100%; margin-block: var(--sc-3); padding: var(--sc-2); background: #fff; border: 1px solid var(--sc-line); border-radius: var(--sc-radius-sm); }
+    .sc-qr svg { display: block; width: 100%; height: auto; }
+    .sc-key { font-family: var(--sc-mono); font-size: var(--sc-text-lg); letter-spacing: 0.04em; overflow-wrap: anywhere; user-select: all; }
+    .sc-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: var(--sc-2) var(--sc-4); padding: var(--sc-4); background: var(--sc-paper); border: 1px solid var(--sc-line); border-radius: var(--sc-radius-sm); font-family: var(--sc-mono); font-size: var(--sc-text-lg); user-select: all; }
+    .sc-steps { display: grid; gap: var(--sc-5); padding-left: 1.4em; }
+    .sc-steps > li > * + * { margin-top: var(--sc-3); }
+    .sc-rows { border-top: 1px solid var(--sc-line); }
+    .sc-rows > li { padding-block: var(--sc-3); border-bottom: 1px solid var(--sc-line); }
+    .sc-rows > li > div { display: grid; }
+
     /* The upstream identity provider an authorization server hands sign-in to (UDAP Tiered OAuth) */
     .sc-handoff { display: grid; gap: var(--sc-3); }
     .sc-handoff-host { font-family: var(--sc-mono); font-size: var(--sc-text-sm); color: var(--sc-ink-soft); overflow-wrap: anywhere; }

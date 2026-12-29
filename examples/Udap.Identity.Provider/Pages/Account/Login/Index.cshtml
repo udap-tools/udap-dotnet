@@ -7,7 +7,7 @@
 <div class="sc-single sc-stack">
     <div class="sc-stack-sm">
         <h1>Sign in</h1>
-        <p class="sc-lede">with your SecuredControls Identity account</p>
+        <p class="sc-lede">with your Kappi account</p>
     </div>
 
     <partial name="_Errors" />
@@ -61,6 +61,10 @@
                                         <span class="sc-account-who">
                                             <span class="sc-account-name">@account.DisplayName</span>
                                             <span class="sc-account-user">@account.Username</span>
+                                            @if (account.Assurance != null)
+                                            {
+                                                <span class="sc-small sc-muted">@account.Assurance</span>
+                                            }
                                         </span>
                                         <span class="sc-account-go" aria-hidden="true">Sign in</span>
                                     </button>

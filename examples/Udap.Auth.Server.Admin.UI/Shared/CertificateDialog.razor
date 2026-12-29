@@ -1,0 +1,176 @@
+@* Adds or edits an anchor or an intermediate: its name, whether it is in use, and its certificate file. *@
+@inject TimeProvider Time
+
+<ModalDialog Open="@Open" Title="@Title" OnDismiss="Cancel" data-testid="certificate-dialog">
+    <ChildContent>
+        @if (Open)
+        {
+            <div class="sg-form">
+                <div>
+                    <span class="sg-form-label" id="@_fileLabelId">@(IsNew ? "Certificate file" : "Replace the certificate (optional)")</span>
+                    <div class="sg-file">
+                        @* A new key each time the dialog opens, so the last file's name is not still shown. *@
+                        <InputFile @key="_fileKey" OnChange="ReadFile" accept=".cer,.crt,.pem,.der" aria-labelledby="@_fileLabelId" data-testid="certificate-file" />
+                    </div>
+                    <p class="sg-help">A DER or PEM certificate, at most @(AuthAdminUI.MaxCertificateBytes / 1024) KB.</p>
+                </div>
+
+                @if (Certificate != null)
+                {
+                    <dl class="sg-facts" data-testid="certificate-facts">
+                        <dt>Subject</dt><dd>@Certificate.Subject</dd>
+                        <dt>Valid (UTC)</dt>
+                        <dd>
+                            @AuthAdminUI.Date(Certificate.NotBefore.ToUniversalTime()) to @AuthAdminUI.Date(Certificate.NotAfter.ToUniversalTime())
+                            <StatusTag Status="@AuthAdminUI.Validity(Certificate, Time.GetUtcNow())" />
+                        </dd>
+                        <dt>Thumbprint</dt><dd class="mono">@Certificate.Thumbprint</dd>
+                    </dl>
+                }
+
+                <div>
+                    <FluentTextInput @bind-Value="Name" Label="Name" Required="true" Immediate="true" MaxLength="200" data-testid="certificate-name" />
+                    <p class="sg-help">Left empty, the certificate's own name is used.</p>
+                </div>
+
+                @if (Anchors != null)
+                {
+                    <div>
+                        <FluentSelect TOption="Anchor" TValue="string" Items="@Anchors" Label="Chains to this anchor" Disabled="@(!IsNew)"
+                                      OptionText="@(anchor => anchor?.Name ?? string.Empty)" OptionValue="@(anchor => anchor?.Id.ToString())"
+                                      @bind-Value="AnchorId" data-testid="certificate-anchor" />
+                    </div>
+                }
+
+                <div class="sg-switch">
+                    <FluentSwitch @bind-Value="Enabled" Label="Enabled" LabelPosition="LabelPosition.Before" data-testid="certificate-enabled" />
+                    <span>@(Enabled ? "In use" : "Not in use")</span>
+                </div>
+
+                @if (Error != null)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@Error</FluentMessageBar>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Actions>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="Submit" Disabled="@Busy" data-testid="certificate-save">@(Busy ? "Saving..." : SaveLabel)</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="Cancel" Disabled="@Busy">Cancel</FluentButton>
+    </Actions>
+</ModalDialog>
+
+@code {
+    /// <summary>What the dialog hands back when Save is pressed.</summary>
+    public record Result(string Name, bool Enabled, X509Certificate2? Certificate, bool CertificateChanged, long AnchorId);
+
+    [Parameter] public bool Open { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string SaveLabel { get; set; } = "Save";
+    [Parameter] public bool IsNew { get; set; }
+
+    /// <summary>The anchors an intermediate can chain to. Null for an anchor's own dialog.</summary>
+    [Parameter] public ICollection<Anchor>? Anchors { get; set; }
+
+    /// <summary>The page's save. It throws to refuse; the message is shown here and the dialog stays open.</summary>
+    [Parameter] public Func<Result, Task>? OnSave { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private readonly string _fileLabelId = $"file-label-{Guid.NewGuid():N}";
+    private Guid _fileKey = Guid.NewGuid();
+    private string? Name { get; set; }
+    private bool Enabled { get; set; }
+    private string? AnchorId { get; set; }
+    private X509Certificate2? Certificate { get; set; }
+    private bool _certificateChanged;
+    private string? Error { get; set; }
+    private bool Busy { get; set; }
+
+    /// <summary>Fills the dialog before it opens.</summary>
+    public void Load(string? name, bool enabled, X509Certificate2? certificate, long anchorId)
+    {
+        Name = name;
+        Enabled = enabled;
+        Certificate = certificate;
+        AnchorId = anchorId == 0 ? Anchors?.FirstOrDefault()?.Id.ToString() : anchorId.ToString();
+        _certificateChanged = false;
+        _fileKey = Guid.NewGuid();
+        Error = null;
+        Busy = false;
+    }
+
+    private async Task ReadFile(InputFileChangeEventArgs e)
+    {
+        Error = null;
+
+        try
+        {
+            if (e.File.Size > AuthAdminUI.MaxCertificateBytes)
+            {
+                Error = $"That file is larger than {AuthAdminUI.MaxCertificateBytes / 1024} KB, so it is not a single certificate.";
+                return;
+            }
+
+            await using var stream = e.File.OpenReadStream(AuthAdminUI.MaxCertificateBytes);
+            using var bytes = new MemoryStream();
+            await stream.CopyToAsync(bytes);
+
+            Certificate = X509CertificateLoader.LoadCertificate(bytes.ToArray());
+            _certificateChanged = true;
+
+            if (string.IsNullOrWhiteSpace(Name))
+            {
+                Name = Certificate.GetNameInfo(X509NameType.SimpleName, false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Error = $"That file could not be read as a certificate: {ex.GetBaseException().Message}";
+        }
+    }
+
+    private async Task Submit()
+    {
+        if (Certificate == null)
+        {
+            Error = "Choose the certificate file first.";
+            return;
+        }
+
+        var name = string.IsNullOrWhiteSpace(Name) ? Certificate.GetNameInfo(X509NameType.SimpleName, false) : Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            Error = "Name is required.";
+            return;
+        }
+
+        long anchorId = 0;
+        if (Anchors != null && !long.TryParse(AnchorId, out anchorId))
+        {
+            Error = "Choose the anchor this certificate chains to.";
+            return;
+        }
+
+        if (OnSave == null)
+        {
+            return;
+        }
+
+        Busy = true;
+        Error = null;
+        try
+        {
+            await OnSave(new Result(name, Enabled, Certificate, _certificateChanged, anchorId));
+        }
+        catch (Exception ex)
+        {
+            Error = $"Not saved: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+
+    private Task Cancel() => Busy ? Task.CompletedTask : OnCancel.InvokeAsync();
+}

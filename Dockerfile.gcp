@@ -78,6 +78,7 @@ COPY ["migrations/UdapDb.Postgres/UdapDb.Postgres.csproj", "migrations/UdapDb.Po
 # -- Tests --
 COPY ["_tests/Udap.Common.Tests/Udap.Common.Tests.csproj", "_tests/Udap.Common.Tests/"]
 COPY ["_tests/Udap.Support.Tests/Udap.Support.Tests.csproj", "_tests/Udap.Support.Tests/"]
+COPY ["_tests/Udap.Auth.Server.Admin.Tests/Udap.Auth.Server.Admin.Tests.csproj", "_tests/Udap.Auth.Server.Admin.Tests/"]
 COPY ["_tests/Udap.PKI.Generator/Udap.PKI.Generator.csproj", "_tests/Udap.PKI.Generator/"]
 COPY ["_tests/UdapServer.Tests/UdapServer.Tests.csproj", "_tests/UdapServer.Tests/"]
 COPY ["_tests/UdapMetadata.Tests/UdapMetadata.Tests.csproj", "_tests/UdapMetadata.Tests/"]

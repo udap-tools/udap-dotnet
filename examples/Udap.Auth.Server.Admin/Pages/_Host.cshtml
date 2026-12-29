@@ -5,5 +5,5 @@
     Layout = "_Layout";
 }
 
-<component type="typeof(App)" render-mode="ServerPrerendered" />
-<script src="~/scripts/AutoFocus.js"></script>
+@* The whole app is one component from Udap.Auth.Server.Admin.UI. This host chooses how it runs. *@
+<component type="typeof(Udap.Auth.Server.Admin.UI.Routes)" render-mode="ServerPrerendered" />

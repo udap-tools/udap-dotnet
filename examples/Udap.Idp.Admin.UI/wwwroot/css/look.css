@@ -1,0 +1,589 @@
+/* Kappi Admin's look, all of it: colours, type, the ink frame, rows, tables, light and dark.
+   The tokens, fonts and the dark theme's greys are Sigyll's (its wwwroot/css/look.css), so the two apps
+   read as siblings; the --sg- names are kept so the files can be compared. Everything from "The frame" down
+   is this app's own. Fonts are served from ../fonts (SIL Open Font License, see ../fonts/LICENSE.txt).
+   The accent is also IdpAdminUI.AccentColor, which FluentUI builds its own accent shades from. */
+
+@font-face {
+    font-family: "Bricolage Grotesque";
+    src: url("../fonts/bricolage-grotesque-latin-wght.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("../fonts/ibm-plex-sans-latin-400.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("../fonts/ibm-plex-sans-latin-500.woff2") format("woff2");
+    font-weight: 500;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("../fonts/ibm-plex-sans-latin-600.woff2") format("woff2");
+    font-weight: 600;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Mono";
+    src: url("../fonts/ibm-plex-mono-latin-400.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+
+:root {
+    --sg-ink: #101b2d;
+    --sg-ink-soft: #1b2942;
+    --sg-on-ink: #eef2f8;
+    --sg-on-ink-dim: #9fb0c8;
+    --sg-accent: #3d35b8;
+    --sg-accent-on-ink: #b3aeff;
+    --sg-good: #2e9e6b;
+    --sg-warn: #d98a1f;
+    --sg-bad: #d64550;
+    --sg-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --sg-text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --sg-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --sg-link: var(--colorBrandForegroundLink, #3d35b8);
+    /* A selected row or a details heading: a wash of the accent with a line of it down the left edge. */
+    --sg-band: color-mix(in srgb, var(--colorCompoundBrandStroke, #3d35b8) 16%, transparent);
+    --sg-accent-line: var(--colorCompoundBrandStroke, #3d35b8);
+    /* A tag that names what a thing is (Root, Preset), as opposed to reporting a state. */
+    --sg-tag: #4a5872;
+    /* The page behind the cards, a card, and the line around one. */
+    --sg-canvas: #f3f4f8;
+    --sg-card: #ffffff;
+    --sg-line: #e1e4ec;
+    /* A row under the pointer. */
+    --sg-hover: #f3f3f3;
+}
+body[data-theme="dark"] {
+    --sg-canvas: #0b1220;
+    --sg-card: #142036;
+    --sg-line: #26344e;
+    --sg-tag: #3b4a66;
+    --sg-hover: #0f192b;
+}
+
+/* -- Every page -- */
+
+/* FluentUI components take their font from --fontFamilyBase, which the theme sets on the page's root. */
+body {
+    --fontFamilyBase: var(--sg-text);
+    font-family: var(--sg-text);
+    margin: 0;
+    color-scheme: light;
+}
+
+code, pre, kbd, samp, .mono {
+    font-family: var(--sg-mono);
+    font-size: 0.86em;
+}
+
+/* -- The dark theme: FluentUI's greys, moved onto the ink -- */
+
+/* The theme sets its greys on the page's root; set again on the body, these are what every component inherits. */
+body[data-theme="dark"] {
+    color-scheme: dark;
+    --colorNeutralBackground1: #142036;
+    --colorNeutralBackground1Hover: #1a2842;
+    --colorNeutralBackground1Pressed: #1a2740;
+    --colorNeutralBackground1Selected: #1a2842;
+    --colorNeutralBackground2: #0f192b;
+    --colorNeutralBackground3: #0b1220;
+    --colorNeutralBackground4: #080e19;
+    --colorSubtleBackgroundHover: rgba(238, 242, 248, 0.08);
+    --colorSubtleBackgroundPressed: rgba(238, 242, 248, 0.13);
+    --colorNeutralStroke1: #3a4b6b;
+    --colorNeutralStroke1Hover: #50638a;
+    --colorNeutralStroke1Pressed: #50638a;
+    --colorNeutralStroke2: #26344e;
+}
+/* A field is a shade darker than the card or the page it sits on. */
+body[data-theme="dark"] :is(fluent-text-input, fluent-textarea, fluent-dropdown) {
+    --colorNeutralBackground1: #0f192b;
+}
+
+/* A button's label is the weight of the text around it. */
+fluent-button,
+fluent-anchor-button { font-weight: 400; }
+
+/* A note on a page: tinted paper in the light theme, raised ink in the dark one. */
+fluent-message-bar[intent="info"] {
+    background-color: #eef0f7;
+    border-color: var(--sg-line);
+}
+body[data-theme="dark"] fluent-message-bar[intent="info"] {
+    background-color: #1a2842;
+    border-color: #33435f;
+}
+
+/* -- The frame: ink across the top and down the side, the same in light and dark -- */
+
+.app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+}
+.app-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 52px;
+    padding: 0 0.9rem 0 1rem;
+    background: var(--sg-ink);
+    color: var(--sg-on-ink);
+}
+.app-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: inherit;
+    text-decoration: none;
+    white-space: nowrap;
+    border-radius: 6px;
+}
+/* The Kappi mark: the disc takes the accent, the shepherd the ink behind it. */
+.app-brand svg {
+    width: 28px;
+    height: 28px;
+    color: var(--sg-accent-on-ink);
+    flex: none;
+}
+.app-wordmark {
+    font-family: var(--sg-display);
+    font-weight: 700;
+    font-size: 1.2rem;
+    letter-spacing: -0.01em;
+}
+.app-note {
+    font-size: 0.85rem;
+    color: var(--sg-on-ink-dim);
+    white-space: nowrap;
+}
+.app-spacer { flex: 1; }
+.app-who {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    font-size: 0.85rem;
+    color: var(--sg-on-ink);
+}
+.app-who svg { fill: var(--sg-on-ink-dim) !important; flex: none; }
+.app-who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-who.open { color: #f2c078; }
+.app-who.open svg { fill: #f2c078 !important; }
+
+/* A control on the ink takes the ink's foreground. */
+.app-header fluent-button[appearance="subtle"] {
+    --colorNeutralForeground2: var(--sg-on-ink);
+    --colorNeutralForeground2Hover: #fff;
+    --colorNeutralForeground2Pressed: #fff;
+    --colorNeutralForeground2BrandHover: #fff;
+    --colorNeutralForeground2BrandPressed: #fff;
+    --colorSubtleBackground: transparent;
+    --colorSubtleBackgroundHover: rgba(238, 242, 248, 0.12);
+    --colorSubtleBackgroundPressed: rgba(238, 242, 248, 0.2);
+}
+.app-header fluent-button[appearance="subtle"] svg {
+    fill: var(--sg-on-ink) !important;
+}
+.app-menu-button {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--sg-on-ink);
+    cursor: pointer;
+}
+.app-menu-button:hover { background: rgba(238, 242, 248, 0.12); }
+
+.app-body {
+    display: flex;
+    min-height: 0;
+    position: relative;
+}
+.app-nav {
+    flex: none;
+    width: 232px;
+    box-sizing: border-box;
+    padding: 0.75rem 0.5rem;
+    overflow-y: auto;
+    background: var(--sg-ink);
+}
+.app-nav ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.app-nav a {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: 8px;
+    color: #c9d4e6;
+    font-size: 0.92rem;
+    text-decoration: none;
+    box-shadow: inset 3px 0 0 transparent;
+}
+.app-nav a svg { fill: var(--sg-on-ink-dim) !important; flex: none; }
+.app-nav a:hover { background: rgba(238, 242, 248, 0.08); }
+.app-nav a.active {
+    background: rgba(179, 174, 255, 0.16);
+    box-shadow: inset 3px 0 0 var(--sg-accent-on-ink);
+    color: #fff;
+    font-weight: 600;
+}
+.app-nav a.active svg { fill: var(--sg-accent-on-ink) !important; }
+.app-nav-backdrop { display: none; }
+
+/* Keyboard focus on the ink. */
+.app-brand:focus-visible,
+.app-menu-button:focus-visible,
+.app-nav a:focus-visible,
+.app-header fluent-button:focus-visible {
+    outline: 2px solid var(--sg-accent-on-ink);
+    outline-offset: 1px;
+}
+
+.app-main {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    background: var(--sg-canvas);
+    color: var(--colorNeutralForeground1);
+}
+.app-frame {
+    max-width: 1180px;
+    padding: 1.75rem 2rem 4rem;
+    box-sizing: border-box;
+}
+
+/* -- A page: its name, one sentence on what it lists, then the list -- */
+
+/* A page's heading takes the focus when the page changes, for screen readers. It is not a control, so no ring. */
+.app-main h1:focus { outline: none; }
+
+.page-head { margin: 0 0 1.25rem; }
+.page-head h1 {
+    font-family: var(--sg-display);
+    font-weight: 650;
+    font-size: 2rem;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    margin: 0;
+}
+.page-head p {
+    margin: 0.4rem 0 0;
+    max-width: 70ch;
+    color: var(--colorNeutralForeground4);
+    line-height: 1.5;
+}
+.page-tools {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin: 0 0 0.75rem;
+}
+.page-tools .page-search { flex: 0 1 22rem; min-width: 0; }
+.page-tools .page-search fluent-text-input { width: 100%; }
+.page-tools .page-sort { flex: 0 0 auto; min-width: 12rem; }
+.page-count {
+    font-size: 0.85rem;
+    color: var(--colorNeutralForeground4);
+    white-space: nowrap;
+}
+.app-main h2 {
+    font-family: var(--sg-display);
+    font-weight: 600;
+    font-size: 1.2rem;
+    margin: 2rem 0 0.75rem;
+}
+.app-main a { color: var(--sg-link); }
+.app-main fluent-message-bar { margin-bottom: 1rem; }
+
+/* A status word. Green is for what is working; a tag that only names a state is grey. */
+.sg-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 500;
+    line-height: 1.5;
+    padding: 0.1rem 0;
+    border-radius: 999px;
+    white-space: nowrap;
+    color: var(--colorNeutralForeground1);
+}
+/* A good state is a dot and a word. Only what needs a look is filled in, so it is what the eye finds. */
+.sg-tag::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--sg-good);
+}
+.sg-tag.quiet { color: var(--colorNeutralForeground4); }
+.sg-tag.quiet::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--colorNeutralForeground4); }
+.sg-tag.warn,
+.sg-tag.bad { padding: 0.1rem 0.6rem; font-weight: 600; color: #fff; }
+.sg-tag.warn { background: var(--sg-warn); color: #1d1300; }
+.sg-tag.bad { background: var(--sg-bad); }
+.sg-tag.warn::before,
+.sg-tag.bad::before { display: none; }
+
+/* -- Rows: one thing a line, opening to its details -- */
+
+.sg-rows {
+    border: 1px solid var(--sg-line);
+    border-radius: 10px;
+    background: var(--sg-card);
+    overflow: hidden;
+}
+.sg-rows > * + * { border-top: 1px solid var(--sg-line); }
+.sg-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 10.5rem;
+    gap: 0.25rem 1.25rem;
+    align-items: center;
+    padding: 0.8rem 1.1rem;
+    color: var(--colorNeutralForeground1);
+}
+a.sg-row { text-decoration: none; color: var(--colorNeutralForeground1); }
+a.sg-row:hover,
+details.sg-item > summary:hover { background: var(--sg-hover); }
+.sg-row-name { font-weight: 600; overflow-wrap: anywhere; }
+.sg-row-under {
+    display: block;
+    font-weight: 400;
+    font-size: 0.85rem;
+    color: var(--colorNeutralForeground4);
+    overflow-wrap: anywhere;
+}
+.sg-row-facts { font-size: 0.88rem; color: var(--colorNeutralForeground4); overflow-wrap: anywhere; }
+.sg-row-tags { display: inline-flex; gap: 0.4rem; justify-content: flex-end; }
+.sg-empty { padding: 1.5rem 1.1rem; color: var(--colorNeutralForeground4); }
+
+details.sg-item > summary {
+    list-style: none;
+    cursor: pointer;
+    /* The chevron, then the row's own three columns. */
+    grid-template-columns: 1rem minmax(0, 1.2fr) minmax(0, 2fr) 10.5rem;
+}
+details.sg-item > summary::-webkit-details-marker { display: none; }
+details.sg-item > summary::before {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 1.5px solid var(--colorNeutralForeground4);
+    border-bottom: 1.5px solid var(--colorNeutralForeground4);
+    transform: rotate(-45deg);
+    transition: transform 120ms ease;
+}
+details.sg-item[open] > summary::before { transform: rotate(45deg); }
+details.sg-item[open] > summary {
+    background: var(--sg-band);
+    box-shadow: inset 3px 0 0 var(--sg-accent-line);
+}
+a.sg-row:focus-visible,
+details.sg-item > summary:focus-visible {
+    outline: 2px solid var(--sg-accent-line);
+    outline-offset: -2px;
+}
+.sg-detail {
+    padding: 1rem 1.1rem 1.25rem 3.1rem;
+    border-top: 1px solid var(--sg-line);
+    font-size: 0.9rem;
+}
+.sg-detail h3 {
+    font-family: var(--sg-text);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--colorNeutralForeground4);
+    margin: 1.1rem 0 0.3rem;
+}
+.sg-detail h3:first-child { margin-top: 0; }
+.sg-detail p { margin: 0; overflow-wrap: anywhere; }
+
+/* Name and value pairs. */
+.sg-facts {
+    display: grid;
+    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+    gap: 0.3rem 1.25rem;
+    margin: 0;
+}
+.sg-facts dt { color: var(--colorNeutralForeground4); }
+.sg-facts dd { margin: 0; overflow-wrap: anywhere; }
+.sg-card {
+    border: 1px solid var(--sg-line);
+    border-radius: 10px;
+    background: var(--sg-card);
+    padding: 1rem 1.1rem;
+    font-size: 0.9rem;
+}
+
+/* -- Tables: plain ones inside a row's details, and the sortable ones (FluentDataGrid) -- */
+
+.sg-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.sg-table th {
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--colorNeutralForeground4);
+    padding: 0.35rem 0.75rem 0.35rem 0;
+    border-bottom: 1px solid var(--sg-line);
+    white-space: nowrap;
+}
+.sg-table td {
+    padding: 0.4rem 0.75rem 0.4rem 0;
+    border-bottom: 1px solid var(--sg-line);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+.sg-table tr:last-child td { border-bottom: 0; }
+.sg-table td:last-child { white-space: nowrap; }
+.sg-scroll { overflow-x: auto; }
+
+.sg-grid {
+    border: 1px solid var(--sg-line);
+    border-radius: 10px;
+    background: var(--sg-card);
+    overflow-x: auto;
+}
+.sg-grid .fluent-data-grid { min-width: 46rem; }
+.sg-grid .fluent-data-grid th,
+.sg-grid .fluent-data-grid th fluent-button,
+.sg-grid .fluent-data-grid th [col-title-text] {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--colorNeutralForeground4);
+}
+.sg-grid .fluent-data-grid td { padding-top: 0.55rem; padding-bottom: 0.55rem; }
+.sg-grid .fluent-data-grid td { overflow-wrap: anywhere; }
+.sg-grid .fluent-paginator { padding: 0 0.6rem; }
+.sg-grid fluent-button:focus-visible,
+.page-tools .page-search:focus-within {
+    outline: 2px solid var(--sg-accent-line);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+/* -- Overview: what needs the operator, then what the identity provider holds -- */
+
+.sg-hero {
+    background: var(--sg-ink);
+    color: var(--sg-on-ink);
+    border-radius: 14px;
+    padding: 1.75rem 2rem 1.6rem;
+}
+.sg-hero h1 {
+    font-family: var(--sg-display);
+    font-weight: 650;
+    font-size: clamp(1.7rem, 1.2rem + 2vw, 2.5rem);
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+    margin: 0;
+}
+.sg-hero-sub {
+    color: var(--sg-on-ink-dim);
+    margin: 0.5rem 0 0;
+    font-size: 0.95rem;
+    max-width: 68ch;
+}
+.sg-needs {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0 0;
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.95rem;
+}
+.sg-needs li { display: flex; gap: 0.6rem; align-items: baseline; }
+.app-main .sg-needs a {
+    color: var(--sg-on-ink);
+    text-decoration: underline;
+    text-decoration-color: rgba(238, 242, 248, 0.4);
+    text-underline-offset: 3px;
+}
+.app-main .sg-needs a:hover { text-decoration-color: currentColor; }
+.sg-needs a:focus-visible { outline: 2px solid var(--sg-accent-on-ink); outline-offset: 2px; border-radius: 3px; }
+.sg-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    flex: none;
+    transform: translateY(-1px);
+    background: var(--sg-on-ink-dim);
+}
+.sg-dot.warn { background: var(--sg-warn); }
+.sg-dot.bad { background: var(--sg-bad); }
+
+#blazor-error-ui {
+    color-scheme: light only;
+    background: lightyellow;
+    color: #1b1b1b;
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    box-sizing: border-box;
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 2000;
+}
+#blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: 0.75rem; top: 0.5rem; }
+
+@media (prefers-reduced-motion: reduce) {
+    details.sg-item > summary::before { transition: none; }
+}
+
+/* -- Phone width: the menu lies over the page, a row stacks, a wide table scrolls in its box -- */
+
+@media (max-width: 720px) {
+    .app-note { display: none; }
+}
+@media (max-width: 640px) {
+    .app-menu-button { display: inline-flex; }
+    .app-who-name { display: none; }
+    .app-nav {
+        display: none;
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 20;
+        width: min(280px, 84vw);
+    }
+    .app-nav.open { display: block; }
+    .app-nav.open + .app-nav-backdrop {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 19;
+        border: 0;
+        padding: 0;
+        background: rgba(8, 14, 25, 0.55);
+    }
+    .app-frame { padding: 1.1rem 0.9rem 4rem; }
+    .page-head h1 { font-size: 1.6rem; }
+    .sg-hero { padding: 1.25rem 1.1rem; border-radius: 12px; }
+    .sg-row { grid-template-columns: minmax(0, 1fr) auto; padding: 0.75rem 0.9rem; }
+    .sg-row .sg-row-facts { grid-column: 1 / -1; grid-row: 2; }
+    details.sg-item > summary { grid-template-columns: 1rem minmax(0, 1fr) auto; }
+    details.sg-item > summary .sg-row-facts { grid-column: 2 / -1; }
+    .sg-detail { padding: 0.9rem; }
+    .sg-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .sg-facts dd { margin-bottom: 0.5rem; }
+    .page-tools { flex-wrap: wrap; gap: 0.5rem; }
+    .page-tools .page-search { flex: 1 1 100%; }
+}

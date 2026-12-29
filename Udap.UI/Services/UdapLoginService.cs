@@ -80,6 +80,14 @@ public interface IUdapLoginService
     /// or account registration) and returns where to send the browser.
     /// </summary>
     Task<UdapInteractionResult> SignInUserAsync(HttpContext httpContext, UdapUser user, bool rememberLogin, string? returnUrl, string? authenticationMethod = null);
+
+    /// <summary>
+    /// The same, for a sign-in that used more than one method: each is an <c>amr</c> value in the session and in
+    /// the ID tokens issued from it (RFC 8176, for example <c>pwd</c>, <c>otp</c>, <c>mfa</c>). An implementation
+    /// that does not override this records the first method only.
+    /// </summary>
+    Task<UdapInteractionResult> SignInUserAsync(HttpContext httpContext, UdapUser user, bool rememberLogin, string? returnUrl, IReadOnlyCollection<string> authenticationMethods)
+        => SignInUserAsync(httpContext, user, rememberLogin, returnUrl, authenticationMethods.FirstOrDefault());
 }
 
 public class UdapLoginService : IUdapLoginService
@@ -221,10 +229,26 @@ public class UdapLoginService : IUdapLoginService
             return UdapInteractionResult.ShowPage(_options.InvalidCredentialsErrorMessage);
         }
 
+        // A host that asks for a second step takes over here; no session exists yet.
+        if (httpContext.RequestServices.GetService(typeof(IUdapSecondStepGate)) is IUdapSecondStepGate gate)
+        {
+            // Checked now, so a link that is not a request of this server never reaches the second step.
+            ResolveReturnUrl(context, returnUrl);
+
+            if (await gate.AfterPasswordAsync(httpContext, user, rememberLogin, returnUrl) is { } secondStep)
+            {
+                return secondStep;
+            }
+        }
+
         return await SignInUserAsync(httpContext, user, rememberLogin, returnUrl);
     }
 
-    public async Task<UdapInteractionResult> SignInUserAsync(HttpContext httpContext, UdapUser user, bool rememberLogin, string? returnUrl, string? authenticationMethod = null)
+    public Task<UdapInteractionResult> SignInUserAsync(HttpContext httpContext, UdapUser user, bool rememberLogin, string? returnUrl, string? authenticationMethod = null)
+        => SignInUserAsync(httpContext, user, rememberLogin, returnUrl,
+            string.IsNullOrEmpty(authenticationMethod) ? Array.Empty<string>() : new[] { authenticationMethod });
+
+    public async Task<UdapInteractionResult> SignInUserAsync(HttpContext httpContext, UdapUser user, bool rememberLogin, string? returnUrl, IReadOnlyCollection<string> authenticationMethods)
     {
         var context = await _interaction.GetAuthorizationContextAsync(returnUrl, httpContext.RequestAborted);
 
@@ -250,9 +274,9 @@ public class UdapLoginService : IUdapLoginService
             DisplayName = user.Username
         };
 
-        if (!string.IsNullOrEmpty(authenticationMethod))
+        if (authenticationMethods.Count != 0)
         {
-            identityServerUser.AuthenticationMethods = new List<string> { authenticationMethod };
+            identityServerUser.AuthenticationMethods = authenticationMethods.Distinct(StringComparer.Ordinal).ToList();
         }
 
         await httpContext.SignInAsync(identityServerUser, props);

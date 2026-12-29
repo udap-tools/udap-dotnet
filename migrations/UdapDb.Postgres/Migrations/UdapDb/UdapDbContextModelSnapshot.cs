@@ -7,7 +7,6 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using Udap.Server.Storage.DbContexts;
 
 #nullable disable
-#pragma warning disable
 
 namespace UdapDb.Postgres.Migrations.UdapDb
 {
@@ -19,7 +18,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("udap")
-                .HasAnnotation("ProductVersion", "8.0.3")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -168,6 +167,10 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.Property<string>("LogoUri")
                         .HasColumnType("text")
                         .HasColumnName("logo_uri");
+
+                    b.Property<int?>("MaxPrivateKeyJwtLifetime")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_private_key_jwt_lifetime");
 
                     b.Property<bool>("NonEditable")
                         .HasColumnType("boolean")
@@ -558,7 +561,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("data_protection_keys", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Anchor", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Anchor", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -607,7 +610,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("udap_anchors", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.AnchorCertification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.AnchorCertification", b =>
                 {
                     b.Property<int>("AnchorId")
                         .HasColumnType("integer")
@@ -626,7 +629,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("udap_anchor_certification", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Certification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Certification", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -654,7 +657,89 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("udap_certifications", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Community", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.ClientCertificate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Certificate")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("certificate");
+
+                    b.Property<string>("ClientId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("client_id");
+
+                    b.Property<int?>("CommunityId")
+                        .HasColumnType("integer")
+                        .HasColumnName("community_id");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_utc");
+
+                    b.Property<bool>("IsCurrent")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_current");
+
+                    b.Property<string>("Issuer")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("issuer");
+
+                    b.Property<string>("KeyAlgorithm")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("key_algorithm");
+
+                    b.Property<DateTime>("NotAfter")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("not_after");
+
+                    b.Property<DateTime>("NotBefore")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("not_before");
+
+                    b.Property<DateTime?>("RetiredUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("retired_utc");
+
+                    b.Property<string>("SerialNumber")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("serial_number");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("subject");
+
+                    b.Property<string>("Thumbprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("thumbprint");
+
+                    b.HasKey("Id")
+                        .HasName("pk_udap_client_certificates");
+
+                    b.HasIndex("ClientId", "Thumbprint")
+                        .IsUnique()
+                        .HasDatabaseName("ix_udap_client_certificates_client_id_thumbprint");
+
+                    b.ToTable("udap_client_certificates", "udap");
+                });
+
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Community", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -683,7 +768,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("udap_communities", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.CommunityCertification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.CommunityCertification", b =>
                 {
                     b.Property<int>("CommunityId")
                         .HasColumnType("integer")
@@ -702,7 +787,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("udap_community_certification", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Intermediate", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Intermediate", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -751,7 +836,7 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.ToTable("udap_intermediate_certificates", "udap");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.TieredClient", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.TieredClient", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -802,6 +887,55 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                         .HasName("pk_tiered_clients");
 
                     b.ToTable("tiered_clients", "udap");
+                });
+
+            modelBuilder.Entity("Udap.Server.Storage.Entities.UserIdTokenIssuer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Audiences")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("audiences");
+
+                    b.Property<string>("AuthenticationContextClasses")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("authentication_context_classes");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("Issuer")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasColumnName("issuer");
+
+                    b.Property<string>("JwksUri")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("jwks_uri");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.HasKey("Id")
+                        .HasName("pk_udap_user_id_token_issuers");
+
+                    b.HasIndex("Issuer")
+                        .IsUnique()
+                        .HasDatabaseName("ix_udap_user_id_token_issuers_issuer");
+
+                    b.ToTable("udap_user_id_token_issuers", "udap");
                 });
 
             modelBuilder.Entity("Duende.IdentityServer.EntityFramework.Entities.ClientClaim", b =>
@@ -912,9 +1046,9 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.Navigation("Client");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Anchor", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Anchor", b =>
                 {
-                    b.HasOne("Udap.Server.Entities.Community", "Community")
+                    b.HasOne("Udap.Server.Storage.Entities.Community", "Community")
                         .WithMany("Anchors")
                         .HasForeignKey("CommunityId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -924,15 +1058,15 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.Navigation("Community");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.AnchorCertification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.AnchorCertification", b =>
                 {
-                    b.HasOne("Udap.Server.Entities.Anchor", "Anchor")
+                    b.HasOne("Udap.Server.Storage.Entities.Anchor", "Anchor")
                         .WithMany("AnchorCertifications")
                         .HasForeignKey("AnchorId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_anchor_certification_anchor");
 
-                    b.HasOne("Udap.Server.Entities.Certification", "Certification")
+                    b.HasOne("Udap.Server.Storage.Entities.Certification", "Certification")
                         .WithMany("AnchorCertifications")
                         .HasForeignKey("CertificationId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -943,23 +1077,23 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.Navigation("Certification");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Certification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Certification", b =>
                 {
-                    b.HasOne("Udap.Server.Entities.Community", null)
+                    b.HasOne("Udap.Server.Storage.Entities.Community", null)
                         .WithMany("Certifications")
                         .HasForeignKey("CommunityId")
                         .HasConstraintName("fk_udap_certifications_udap_communities_community_id");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.CommunityCertification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.CommunityCertification", b =>
                 {
-                    b.HasOne("Udap.Server.Entities.Certification", "Certification")
+                    b.HasOne("Udap.Server.Storage.Entities.Certification", "Certification")
                         .WithMany("CommunityCertifications")
                         .HasForeignKey("CertificationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .HasConstraintName("fk_community_certification_certification");
 
-                    b.HasOne("Udap.Server.Entities.Community", "Community")
+                    b.HasOne("Udap.Server.Storage.Entities.Community", "Community")
                         .WithMany("CommunityCertifications")
                         .HasForeignKey("CommunityId")
                         .HasConstraintName("fk_community_certification_community");
@@ -969,9 +1103,9 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.Navigation("Community");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Intermediate", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Intermediate", b =>
                 {
-                    b.HasOne("Udap.Server.Entities.Anchor", "Anchor")
+                    b.HasOne("Udap.Server.Storage.Entities.Anchor", "Anchor")
                         .WithMany("Intermediates")
                         .HasForeignKey("AnchorId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -1001,21 +1135,21 @@ namespace UdapDb.Postgres.Migrations.UdapDb
                     b.Navigation("RedirectUris");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Anchor", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Anchor", b =>
                 {
                     b.Navigation("AnchorCertifications");
 
                     b.Navigation("Intermediates");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Certification", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Certification", b =>
                 {
                     b.Navigation("AnchorCertifications");
 
                     b.Navigation("CommunityCertifications");
                 });
 
-            modelBuilder.Entity("Udap.Server.Entities.Community", b =>
+            modelBuilder.Entity("Udap.Server.Storage.Entities.Community", b =>
                 {
                     b.Navigation("Anchors");
 

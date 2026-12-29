@@ -1,0 +1,46 @@
+@page
+@model Udap.Auth.Server.Pages.UdapAccount.ResetPassword.Index
+@{
+    ViewData["Title"] = "Choose a new password";
+}
+
+<div class="sc-single">
+    <section class="sc-stack" aria-labelledby="reset-title">
+        @if (Model.Done)
+        {
+            <div class="sc-stack-sm">
+                <h1 id="reset-title">Your password is changed</h1>
+                <p class="sc-lede" data-testid="reset-done">Sign in with the new one. You'll still be asked for your second step.</p>
+            </div>
+            <div class="sc-actions">
+                <a class="sc-button" asp-page="/UdapAccount/Login/Index">Sign in</a>
+            </div>
+        }
+        else
+        {
+            <div class="sc-stack-sm">
+                <h1 id="reset-title">Choose a new password</h1>
+                <p class="sc-lede">At least 12 characters. A few unrelated words work well.</p>
+            </div>
+
+            <partial name="_Errors" />
+
+            <form method="post" class="sc-login-form" novalidate>
+                <input type="hidden" asp-for="UserId" />
+                <input type="hidden" asp-for="Token" />
+                <div class="sc-field">
+                    <label asp-for="Password"></label>
+                    <input class="sc-input" asp-for="Password" type="password" autocomplete="new-password" autofocus data-testid="reset-password" />
+                </div>
+                <div class="sc-field">
+                    <label asp-for="ConfirmPassword"></label>
+                    <input class="sc-input" asp-for="ConfirmPassword" type="password" autocomplete="new-password" data-testid="reset-password-again" />
+                </div>
+                <div class="sc-actions">
+                    <button class="sc-button" data-testid="reset-submit">Change password</button>
+                </div>
+            </form>
+            <p class="sc-small"><a asp-page="/UdapAccount/ForgotPassword/Index">Send me a new link</a></p>
+        }
+    </section>
+</div>

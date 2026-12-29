@@ -1,0 +1,163 @@
+@page "/Users"
+@inject IIdpAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Users - @IdpAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Users</h1>
+    <p>The people who sign in at this identity provider. A user without a password signs in through another
+        provider. Passwords cannot be seen or changed here.</p>
+</header>
+
+<LoadState What="users" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var shown = _users.Where(Matches).ToList();
+    var now = Time.GetUtcNow();
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Name, email or subject" Label="Search users" />
+        <span class="page-count">@(shown.Count == _users.Count ? IdpAdminUI.Count(_users.Count, "user", "users") : $"{shown.Count} of {_users.Count}")</span>
+    </div>
+
+    <div class="sg-rows">
+        @foreach (var user in shown)
+        {
+            var lockedOut = user.IsLockedOut(now);
+
+            <details class="sg-item" @key="user.Id" @ontoggle="@(() => LoadDetail(user))">
+                <summary class="sg-row">
+                    <span class="sg-row-name">
+                        @Title(user)
+                        @if ((user.Email ?? user.UserName) is { } under && under != Title(user))
+                        {
+                            <span class="sg-row-under">@under</span>
+                        }
+                    </span>
+                    <span class="sg-row-facts">Signs in with @SignsInWith(user)</span>
+                    <span class="sg-row-tags"><StatusTag Status="@(lockedOut ? "Locked out" : "Active")" /></span>
+                </summary>
+                <div class="sg-detail">
+                    <dl class="sg-facts">
+                        <dt>Subject (sub)</dt>
+                        <dd class="mono">@user.Id</dd>
+                        <dt>User name</dt>
+                        <dd>@user.UserName</dd>
+                        <dt>Email</dt>
+                        <dd>@(user.Email == null ? "none" : $"{user.Email} ({(user.EmailConfirmed ? "confirmed" : "not confirmed")})")</dd>
+                        <dt>Failed sign-ins in a row</dt>
+                        <dd>@user.AccessFailedCount</dd>
+                        @if (lockedOut)
+                        {
+                            <dt>Locked out until</dt>
+                            <dd>@IdpAdminUI.Utc(user.LockoutEnd!.Value.UtcDateTime) UTC</dd>
+                        }
+                    </dl>
+
+                    @if (_detailErrors.TryGetValue(user.Id, out var problem))
+                    {
+                        <h3>Claims and external logins</h3>
+                        <p>Could not be read: @problem</p>
+                    }
+                    else if (_details.TryGetValue(user.Id, out var detail))
+                    {
+                        <h3>@(detail.Claims.Count == 0 ? "No claims" : IdpAdminUI.Count(detail.Claims.Count, "claim", "claims"))</h3>
+                        @if (detail.Claims.Count > 0)
+                        {
+                            <dl class="sg-facts">
+                                @foreach (var claim in detail.Claims)
+                                {
+                                    <dt>@claim.Key</dt>
+                                    <dd>@claim.Value</dd>
+                                }
+                            </dl>
+                        }
+
+                        <h3>@(detail.Logins.Count == 0 ? "No external logins" : IdpAdminUI.Count(detail.Logins.Count, "external login", "external logins"))</h3>
+                        @if (detail.Logins.Count > 0)
+                        {
+                            <dl class="sg-facts">
+                                @foreach (var login in detail.Logins)
+                                {
+                                    <dt>@(login.ProviderDisplayName ?? login.Provider)</dt>
+                                    <dd class="mono">@login.ProviderSubject</dd>
+                                }
+                            </dl>
+                        }
+                    }
+                    else
+                    {
+                        <h3>Claims and external logins</h3>
+                        <p>Loading.</p>
+                    }
+                </div>
+            </details>
+        }
+        @if (shown.Count == 0)
+        {
+            <div class="sg-empty">@(_users.Count == 0 ? "Nobody has an account here yet." : "No user matches that search.")</div>
+        }
+    </div>
+}
+
+@code {
+    private List<IdpUser> _users = [];
+    private readonly Dictionary<string, IdpUserDetail> _details = [];
+    private readonly Dictionary<string, string> _detailErrors = [];
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _users = await Data.GetUsers();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    // Read once, the first time the row opens.
+    private async Task LoadDetail(IdpUser user)
+    {
+        if (_details.ContainsKey(user.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            _detailErrors.Remove(user.Id);
+            _details[user.Id] = await Data.GetUserDetail(user.Id);
+        }
+        catch (Exception ex)
+        {
+            _detailErrors[user.Id] = ex.GetBaseException().Message;
+        }
+    }
+
+    private static string Title(IdpUser user) => user.Name ?? user.UserName ?? user.Id;
+
+    private static string SignsInWith(IdpUser user) => (user.HasPassword, user.ExternalLogins) switch
+    {
+        (true, 0) => "a password",
+        (true, _) => "a password or another provider",
+        (false, 0) => "nothing: no password and no other provider",
+        (false, _) => "another provider"
+    };
+
+    private bool Matches(IdpUser user) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(user.UserName) || Contains(user.Name) || Contains(user.Email) || Contains(user.Id);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

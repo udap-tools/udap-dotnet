@@ -72,6 +72,9 @@ public static class SeedDataIdentityProvider2
         var udapContext = serviceScope.ServiceProvider.GetRequiredService<UdapDbContext>();
         await udapContext.Database.MigrateAsync();
 
+        // Clients registered in the legacy secret layout move to the current one. Safe to repeat.
+        await new UdapClientRegistrationLayoutMigrator(udapContext).MigrateAsync();
+
         // The users of the example servers (ASP.NET Core Identity).
         await IdentitySchema.MigrateAsync(connectionString);
 

@@ -70,7 +70,9 @@ internal static class HostingExtensions
 
         // SecuredControls Auth: this server's own sign-in, consent, sign-out and error pages (Pages/) call the
         // Udap.UI interaction services. The library's developer pages (grants, diagnostics...) still render.
-        builder.Services.AddUdapUI();
+        // An app that asks this server to sign the user out, and registered where to come back to
+        // (post_logout_redirect_uris), gets the browser back without a further click.
+        builder.Services.AddUdapUI(options => options.Logout.AutomaticRedirectAfterSignOut = true);
 
         // The users sign in against ASP.NET Core Identity, kept in the same database (AspNetUsers...).
         // TestUsers seeds the two demo users at startup; see ConfigurePipeline.
@@ -81,6 +83,47 @@ internal static class HostingExtensions
                 "SqlServer" => b.UseSqlServer(connectionString),
                 "Pgsql" => b.UseNpgsql(connectionString),
                 _ => throw new Exception($"Unsupported provider: {provider}")
+            },
+            identity =>
+            {
+                // Length over composition rules (NIST SP 800-63B). The test users' short passwords are seeded as
+                // hashes and are not checked against this.
+                identity.Password.RequiredLength = 12;
+                identity.Password.RequireDigit = false;
+                identity.Password.RequireLowercase = false;
+                identity.Password.RequireUppercase = false;
+                identity.Password.RequireNonAlphanumeric = false;
+                identity.Password.RequiredUniqueChars = 4;
+            })
+            // People create their own accounts (Pages/UdapAccount/Register, ConfirmEmail, ForgotPassword,
+            // ResetPassword) when the server can send email ("Smtp" section) or runs in development, where the
+            // emails are written to the log. "Accounts:AllowSignUp" overrides either way.
+            .AddUdapAccounts(options =>
+            {
+                options.ServerName = "SecuredControls";
+                options.PublicOrigin = builder.Configuration["Accounts:PublicOrigin"];
+                options.AllowSignUp = builder.Configuration.GetValue(
+                    "Accounts:AllowSignUp",
+                    builder.Environment.IsDevelopment() || !string.IsNullOrWhiteSpace(builder.Configuration["Smtp:Host"]));
+            })
+            .AddUdapSmtpEmail(builder.Configuration.GetSection("Smtp"))
+            // The second step of signing in: an authenticator app, passkeys, recovery codes
+            // (Pages/UdapAccount/SecondStep and Security). Every account with a password must have one, unless
+            // "AccountSecurity:Required" is false. The test users are left out: their passwords are public, so
+            // one tester setting up an authenticator would lock the others out. "AccountSecurity:ExemptTestUsers"
+            // false asks them too, to try the pages on a developer's own machine.
+            .AddUdapAccountSecurity(options =>
+            {
+                options.Required = builder.Configuration.GetValue("AccountSecurity:Required", true);
+                options.Issuer = "SecuredControls";
+
+                if (builder.Configuration.GetValue("AccountSecurity:ExemptTestUsers", true))
+                {
+                    foreach (var testUser in TestUsers.Users)
+                    {
+                        options.ExemptSubjects.Add(testUser.SubjectId);
+                    }
+                }
             });
 
         // Login page helper: one sign-in row per test user (alice, bob) so testers need not remember credentials.

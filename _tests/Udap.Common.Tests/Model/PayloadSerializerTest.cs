@@ -121,4 +121,51 @@ public class PayloadSerializerTest
             $"Missing required {UdapConstants.HL7B2BAuthorizationExtension.PurposeOfUse}",
             b2b.Validate());
     }
+
+    [Fact]
+    public void UserIdToken_Extension_IsRead_AsItsOwnType()
+    {
+        var json = """{"udap-user-id-token":{"version":"1","id_token":"aaa.bbb.ccc","use_case":"patient-access"}}""";
+
+        var extensions = PayloadSerializer.Deserialize(JsonSerializer.Deserialize<JsonElement>(json));
+
+        var userIdToken = Assert.IsType<UdapUserIdTokenAuthorizationExtension>(
+            extensions[UdapConstants.UdapAuthorizationExtensions.UdapUserIdToken]);
+        Assert.Equal("1", userIdToken.Version);
+        Assert.Equal("aaa.bbb.ccc", userIdToken.IdToken);
+        Assert.Equal("patient-access", userIdToken.UseCase);
+        Assert.Empty(userIdToken.Validate());
+    }
+
+    [Fact]
+    public void UserIdToken_Extension_Reads_The_Working_Papers_Example_Shapes()
+    {
+        // The paper's example has version as a number, and describes id_token as a JSON object.
+        var json = """{"version":1,"id_token":{"iss":"https://idp.example","sub":"user-123"},"purpose_of_use":"PATRQT","consent":{"resourceType":"Consent"}}""";
+
+        var userIdToken = JsonSerializer.Deserialize<UdapUserIdTokenAuthorizationExtension>(json)!;
+
+        Assert.Equal("1", userIdToken.Version);
+        Assert.Equal("PATRQT", userIdToken.PurposeOfUse);
+        Assert.Equal(JsonValueKind.Object, userIdToken.Consent!.Value.ValueKind);
+
+        // Decoded claims carry no signature, so they cannot stand in for the token.
+        Assert.Contains(userIdToken.Validate(), note => note.Contains("compact, signed JWT"));
+    }
+
+    [Fact]
+    public void UserIdToken_Extension_Requires_An_IdToken()
+    {
+        var userIdToken = JsonSerializer.Deserialize<UdapUserIdTokenAuthorizationExtension>("""{"version":"1"}""")!;
+
+        Assert.Contains($"Missing required {UdapConstants.UdapUserIdTokenAuthorizationExtension.IdToken}", userIdToken.Validate());
+    }
+
+    [Fact]
+    public void UserIdToken_Extension_Writes_Only_What_Is_Set()
+    {
+        var json = new UdapUserIdTokenAuthorizationExtension { IdToken = "aaa.bbb.ccc" }.SerializeToJson();
+
+        Assert.Equal("""{"version":"1","id_token":"aaa.bbb.ccc"}""", json);
+    }
 }

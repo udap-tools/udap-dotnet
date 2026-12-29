@@ -254,6 +254,9 @@ internal static class HostingExtensions
         app.Services.SeedUdapTestUsersAsync(TestUsers.Users,
             createTablesIfMissing: app.Configuration.GetValue("provider", "SqlServer") == "Sqlite").GetAwaiter().GetResult();
 
+        // A test user stored before the assurance levels were added gets its acr.
+        app.Services.EnsureForTestUsersAsync(TestUsers.Users).GetAwaiter().GetResult();
+
         return app;
     }
 }

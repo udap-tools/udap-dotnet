@@ -14,6 +14,7 @@ using Duende.IdentityServer.Stores;
 using Microsoft.Extensions.Logging;
 using Udap.Server.Configuration;
 using Udap.Server.Storage;
+using Udap.Server.Storage.Extensions;
 using Udap.Server.Storage.Stores;
 
 namespace Udap.Server.Registration;
@@ -89,36 +90,29 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
             client.Properties[UdapServerConstants.ClientPropertyConstants.Community] = context.CommunityName;
         }
 
-        // Client secrets from certificate chain
-        var clientSecrets = client.ClientSecrets = new List<Secret>();
-
-        if (context.Issuer != null && context.CertificateExpiration.HasValue)
+        // The registration key: the issuer (the certificate's URI SAN) and the community. They are
+        // properties, not secrets: Duende hides expired secrets, and these do not expire.
+        if (context.Issuer != null)
         {
-            clientSecrets.Add(new Secret
-            {
-                Expiration = context.CertificateExpiration.Value,
-                Type = UdapServerConstants.SecretTypes.UDAP_SAN_URI_ISS_NAME,
-                Value = context.Issuer
-            });
+            client.Properties[UdapServerConstants.ClientPropertyConstants.Issuer] = context.Issuer;
         }
 
         if (context.CommunityId.HasValue)
         {
-            clientSecrets.Add(new Secret
-            {
-                Expiration = context.CertificateExpiration ?? DateTime.UtcNow,
-                Type = UdapServerConstants.SecretTypes.UDAP_COMMUNITY,
-                Value = context.CommunityId.Value.ToString()
-            });
+            client.Properties[UdapServerConstants.ClientPropertyConstants.CommunityId] = context.CommunityId.Value.ToString();
         }
+
+        // The only secret is the certificate's thumbprint. The certificate itself is recorded below, in the
+        // store's certificate history: a post-quantum certificate does not fit in a Duende secret value.
+        var clientSecrets = client.ClientSecrets = new List<Secret>();
 
         if (context.ClientCertificate != null)
         {
             clientSecrets.Add(new Secret
             {
-                Type = UdapServerConstants.SecretTypes.UDAP_X509_CERTIFICATE,
-                Value = Convert.ToBase64String(context.ClientCertificate.Export(X509ContentType.Cert)),
-                Expiration = context.CertificateExpiration
+                Type = UdapServerConstants.SecretTypes.UDAP_X509_THUMBPRINT,
+                Value = context.ClientCertificate.GetUdapThumbprint(),
+                Expiration = context.ClientCertificate.NotAfter.ToUniversalTime()
             });
         }
 
@@ -174,6 +168,15 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
                     }
                 }
             }
+
+            // Already validated like redirect URIs. Stored as sent: IdentityServer compares them exactly.
+            if (document.PostLogoutRedirectUris != null)
+            {
+                foreach (var postLogoutRedirectUri in document.PostLogoutRedirectUris)
+                {
+                    client.PostLogoutRedirectUris.Add(postLogoutRedirectUri);
+                }
+            }
         }
 
         // Scopes (already validated and expanded by the validator, stored in document.Scope)
@@ -205,6 +208,13 @@ public class UdapDynamicClientRegistrationProcessor : IUdapDynamicClientRegistra
 
         // Persist
         var upsertFlag = await _store.UpsertClient(client, cancellationToken);
+
+        // UpsertClient set client.ClientId to the existing client's when this is a re-registration. A renewed
+        // certificate retires the one before it; a client still on the legacy layout is converted.
+        if (context.ClientCertificate != null)
+        {
+            await _store.RecordClientCertificate(client.ClientId, context.ClientCertificate, (int?)context.CommunityId, cancellationToken);
+        }
 
         _logger.LogInformation(
             upsertFlag ? "Updated client: {ClientId}" : "Created client: {ClientId}",

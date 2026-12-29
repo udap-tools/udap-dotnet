@@ -30,6 +30,7 @@ For ASP.NET Core Identity the store is already written: see the
 | Service | Use it for |
 |---|---|
 | `IUdapLoginService` | Login page model (providers, UDAP `idp` hint, local-login rules), credential sign-in, cancel, and `SignInUserAsync` for an already-verified user (passkey, registration). |
+| `IUdapUserIdTokenLoginService` | Signs the user in from the ID token the server verified at the PAR endpoint (`udap-user-id-token`), without the login page. See the Udap.Server README. |
 | `IUdapExternalLoginService` | Tiered OAuth and external OIDC challenge properties; the shared callback that finds or provisions the user and signs them in. |
 | `IUdapLogoutService` | Logout prompt decision, local sign-out with the upstream sign-out scheme, logged-out page context. |
 | `IUdapConsentService` | Consent page context and recording the user's decision. `UdapScopeListBuilder` builds the permission list for device and CIBA screens too. |

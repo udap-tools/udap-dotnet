@@ -1,0 +1,300 @@
+@page "/TrustedIdentityServices"
+@inject IAuthAdminData Data
+
+<PageTitle>Trusted identity services - @AuthAdminUI.AppName</PageTitle>
+
+<header class="page-head with-action">
+    <div>
+        <h1>Trusted identity services</h1>
+        <p>The identity services whose ID tokens this authorization server accepts when a client app presents one in
+            a pushed authorization request (the <code>udap-user-id-token</code> extension). A token from an issuer
+            that is not listed and enabled here is refused.</p>
+    </div>
+    <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="Add"
+                  Disabled="@(_loading || _error != null)" data-testid="trusted-idp-add">Add identity service</FluentButton>
+</header>
+
+<LoadState What="trusted identity services" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    <div class="sg-rows">
+        @foreach (var service in _services)
+        {
+            _keys.TryGetValue(service.Id, out var keys);
+
+            <details class="sg-item" @key="service.Id" data-testid="trusted-idp-row">
+                <summary class="sg-row">
+                    <span class="sg-row-name">
+                        @(string.IsNullOrWhiteSpace(service.Name) ? service.Issuer : service.Name)
+                        <span class="sg-row-under mono">@service.Issuer</span>
+                    </span>
+                    <span class="sg-row-facts">
+                        @if (keys == null)
+                        {
+                            <text>Reading its keys...</text>
+                        }
+                        else if (keys.Error == null)
+                        {
+                            @AuthAdminUI.Count(keys.Keys.Count, "signing key", "signing keys")
+                        }
+                    </span>
+                    <span class="sg-row-tags">
+                        @if (keys?.Error != null)
+                        {
+                            <StatusTag Status="Keys not read" />
+                        }
+                        <StatusTag Status="@AuthAdminUI.Enabled(service.Enabled)" />
+                    </span>
+                </summary>
+                <div class="sg-detail">
+                    <dl class="sg-facts">
+                        <dt>Issuer</dt>
+                        <dd class="mono">@service.Issuer</dd>
+                        <dt>Only audiences</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(service.Audiences) ? "any app" : service.Audiences)</dd>
+                        <dt>Required assurance</dt>
+                        <dd data-testid="trusted-idp-required-acr">@(string.IsNullOrWhiteSpace(service.AuthenticationContextClasses) ? "any" : service.AuthenticationContextClasses)</dd>
+                        <dt>Signing keys</dt>
+                        <dd data-testid="trusted-idp-keys">
+                            @if (keys == null)
+                            {
+                                <text>Reading...</text>
+                            }
+                            else if (keys.Error != null)
+                            {
+                                <span class="sg-error-text">@keys.Error</span>
+                            }
+                            else
+                            {
+                                <div class="sg-scopes">
+                                    @foreach (var key in keys.Keys)
+                                    {
+                                        <span title="@key.KeyId">@string.Join(" ", new[] { key.KeyType, key.Algorithm, key.Use }.Where(part => !string.IsNullOrEmpty(part)))</span>
+                                    }
+                                </div>
+                            }
+                        </dd>
+                        @if (keys?.JwksUri != null)
+                        {
+                            <dt>Keys read from</dt>
+                            <dd class="mono">@keys.JwksUri</dd>
+                        }
+                    </dl>
+                    <div class="sg-actions">
+                        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Edit())"
+                                      OnClick="@(() => Edit(service))" data-testid="trusted-idp-edit">Edit</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Class="sg-quiet-danger" IconStart="@(new Icons.Regular.Size16.Delete())"
+                                      OnClick="@(() => AskDelete(service))" data-testid="trusted-idp-delete">Delete</FluentButton>
+                    </div>
+                </div>
+            </details>
+        }
+        @if (_services.Count == 0)
+        {
+            <div class="sg-empty">
+                <strong>No identity services are trusted</strong>
+                <span>Every ID token a client presents is refused until one is added.</span>
+            </div>
+        }
+    </div>
+
+    <div class="sg-card" style="margin-top: 1.25rem;">
+        <h2>How this trust works</h2>
+        <p>Trust is in the identity service, not in each app. An app is not known here before it registers, and
+            nothing it registers with names its client at the identity service. The app is authenticated by its UDAP
+            certificate and signs the request that carries the token; the token's issuer, signature, lifetime and
+            age are checked.</p>
+        <p>The list is used only while the authorization server has <code>UserIdToken:Enabled</code> set. A change
+            takes effect on the next request.</p>
+    </div>
+}
+
+<ModalDialog Open="@(_edit != null)" Title="@EditTitle" OnDismiss="CloseEdit" data-testid="trusted-idp-dialog">
+    <ChildContent>
+        @if (_edit != null)
+        {
+            <div class="sg-form">
+                <div>
+                    <FluentTextInput @bind-Value="_edit.Issuer" Label="Issuer" Required="true" Immediate="true" data-testid="trusted-idp-issuer" />
+                    <p class="sg-help">Exactly the iss of its ID tokens, for example https://idp.example.com</p>
+                </div>
+                <div>
+                    <FluentTextInput @bind-Value="_edit.Name" Label="Name" Immediate="true" data-testid="trusted-idp-name" />
+                    <p class="sg-help">Shown here and in logs.</p>
+                </div>
+                <div>
+                    <FluentTextInput @bind-Value="_edit.JwksUri" Label="JWKS URI" Immediate="true" data-testid="trusted-idp-jwks-uri" />
+                    <p class="sg-help">Where the service publishes its signing keys. Leave empty to read it from the issuer's /.well-known/openid-configuration.</p>
+                </div>
+                <div>
+                    <FluentTextArea @bind-Value="_edit.Audiences" Label="Only these audiences (optional)" Immediate="true" data-testid="trusted-idp-audiences" />
+                    <p class="sg-help">Normally empty. To accept this service's tokens only when they were issued to particular apps, list the client IDs the service gave those apps, separated by spaces or new lines.</p>
+                </div>
+                <div>
+                    <FluentTextArea @bind-Value="_edit.AuthenticationContextClasses" Label="Required assurance levels (optional)" Immediate="true" data-testid="trusted-idp-acr" />
+                    <p class="sg-help">Normally empty. To accept this service's tokens only at certain assurance levels, list the acr values it must carry, separated by spaces or new lines.</p>
+                </div>
+                <div class="sg-switch">
+                    <FluentSwitch @bind-Value="_edit.Enabled" Label="Enabled" LabelPosition="LabelPosition.Before" data-testid="trusted-idp-enabled" />
+                    <span>@(_edit.Enabled ? "Its tokens are accepted" : "Its tokens are refused")</span>
+                </div>
+                @if (_editError != null)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@_editError</FluentMessageBar>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Actions>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="Save" Disabled="@_saving" data-testid="trusted-idp-save">
+            @(_saving ? "Saving..." : _edit?.Id == 0 ? "Add identity service" : "Save changes")
+        </FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CloseEdit" Disabled="@_saving">Cancel</FluentButton>
+    </Actions>
+</ModalDialog>
+
+<ConfirmDialog Open="@(_delete != null)" Title="Stop trusting this identity service?" ConfirmLabel="Delete"
+               Message="@($"ID tokens from {_delete?.Issuer} will be refused.")" Error="@_deleteError" Busy="@_saving"
+               OnConfirm="Delete" OnCancel="@(() => { _delete = null; _deleteError = null; })" />
+
+@code {
+    private List<TrustedIdentityService> _services = [];
+    private Dictionary<int, IdentityServiceKeys> _keys = [];
+    private bool _loading = true;
+    private string? _error;
+
+    // A copy of the entry being added or edited: the list keeps what the database has until the save works.
+    private TrustedIdentityService? _edit;
+    private string? _editError;
+    private TrustedIdentityService? _delete;
+    private string? _deleteError;
+    private bool _saving;
+
+    private string EditTitle => _edit?.Id > 0 ? "Edit identity service" : "Add an identity service";
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task Load()
+    {
+        try
+        {
+            _services = await Data.GetTrustedIdentityServices();
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        // The keys are read after the list is shown: an identity service that does not answer must not hold up the page.
+        _keys = [];
+        StateHasChanged();
+
+        var services = _services;
+        var read = await Task.WhenAll(services.Select(async service =>
+            (service.Id, Keys: await ReadKeys(service))));
+
+        if (ReferenceEquals(services, _services))
+        {
+            _keys = read.ToDictionary(item => item.Id, item => item.Keys);
+        }
+    }
+
+    private async Task<IdentityServiceKeys> ReadKeys(TrustedIdentityService service)
+    {
+        try
+        {
+            return await Data.ReadIdentityServiceKeys(service.Issuer, service.JwksUri);
+        }
+        catch (Exception ex)
+        {
+            return new IdentityServiceKeys(service.JwksUri, [], ex.GetBaseException().Message);
+        }
+    }
+
+    private void Add()
+    {
+        _editError = null;
+        _edit = new TrustedIdentityService();
+    }
+
+    private void Edit(TrustedIdentityService service)
+    {
+        _editError = null;
+        _edit = service.Copy();
+    }
+
+    private void CloseEdit()
+    {
+        if (!_saving)
+        {
+            _edit = null;
+            _editError = null;
+        }
+    }
+
+    private async Task Save()
+    {
+        if (_edit == null)
+        {
+            return;
+        }
+
+        _editError = _edit.Validate();
+        if (_editError != null)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Data.Save(_edit);
+            _edit = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _editError = $"Not saved: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void AskDelete(TrustedIdentityService service)
+    {
+        _deleteError = null;
+        _delete = service;
+    }
+
+    private async Task Delete()
+    {
+        if (_delete == null)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Data.DeleteTrustedIdentityService(_delete.Id);
+            _delete = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _deleteError = $"Not deleted: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

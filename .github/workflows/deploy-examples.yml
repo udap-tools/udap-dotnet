@@ -1,8 +1,10 @@
 # Deploys one example server to its Cloud Run service when a deploy tag is pushed:
 #
 #   auth-server/v0.9.28.1   examples/Udap.Auth.Server        → udap-auth-server       (securedcontrols.net)
-#   idp/v0.9.28.1           examples/Udap.Identity.Provider  → udap-idenity-provider  (idp1.securedcontrols.net)
+#   idp/v0.9.28.1           examples/Udap.Identity.Provider  → udap-idenity-provider  (kappi.securedcontrols.net)
 #   proxy-server/v0.9.28.1  examples/Udap.Proxy.Server       → udap-proxy-server       (fhirlabs.net)
+#   auth-admin/v0.9.28.1    examples/Udap.Auth.Server.Admin  → udap-auth-admin         (behind Identity-Aware Proxy)
+#   idp-admin/v0.9.28.1     examples/Udap.Idp.Admin          → udap-idp-admin          (behind Identity-Aware Proxy)
 #
 #   git tag auth-server/v0.9.28.1 && git push origin auth-server/v0.9.28.1
 #
@@ -15,6 +17,23 @@
 # never in git) in place from a private bucket and runs `gcloud builds submit` with the server's cloudbuild.yaml,
 # so the image, its .gcloudignore and the service's settings are exactly those of a manual deploy. The smoke job
 # checks the live service afterwards.
+#
+# The two admin tools, auth-admin and idp-admin, differ in three ways. The pages of each are a second project
+# (examples/Udap.Auth.Server.Admin.UI, examples/Udap.Idp.Admin.UI), so the build is given the examples folder
+# instead of the server's own: examples/.gcloudignore uploads the admin projects and nothing else. They have no
+# untracked files, so nothing is copied from the bucket. And they only answer users signed in through
+# Identity-Aware Proxy, which this workflow is not: instead of calling the app, the deploy job checks that
+# Cloud Run serves the new image (the app refuses to start on a missing connection string or an open access
+# configuration, which fails the deploy), and the smoke job checks that an anonymous request to the repository
+# variable AUTH_ADMIN_URL or IDP_ADMIN_URL, when set, is turned away. idp-admin only reads the identity
+# provider's database: nothing is migrated for it.
+#
+# Database migrations. No server migrates its database when it starts, so the deploy job does it first, for the
+# servers that use the authorization server's database (auth-server and auth-admin): it scripts the UdapDbContext
+# migrations of migrations/UdapDb.Postgres at the tagged commit as an idempotent script, and runs it through the
+# Cloud SQL Auth Proxy with the connection string of the server's settings secret. The script applies only the
+# migrations the database's history table does not list, so a deploy with nothing new changes nothing. Only
+# UdapDbContext is migrated here: the Duende IdentityServer contexts are still migrated by hand.
 #
 # One-time setup: tools/gcp-github-deploy-setup.sh (Workload Identity Federation, no stored keys) and
 # tools/upload-deploy-files.sh <server> for each server. Repository variables: GCP_WIF_PROVIDER, GCP_DEPLOY_SA.
@@ -30,12 +49,16 @@ on:
     - "idp/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
     - "proxy-server/v[0-9]+.[0-9]+.[0-9]+"
     - "proxy-server/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
+    - "auth-admin/v[0-9]+.[0-9]+.[0-9]+"
+    - "auth-admin/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
+    - "idp-admin/v[0-9]+.[0-9]+.[0-9]+"
+    - "idp-admin/v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       server:
         description: "Server to deploy"
         type: choice
-        options: [ auth-server, idp, proxy-server ]
+        options: [ auth-server, idp, proxy-server, auth-admin, idp-admin ]
       version:
         description: "Version to tag the image with, e.g. 0.9.28.1"
         required: true
@@ -49,6 +72,9 @@ env:
   GCP_PROJECT: udap-idp
   GCP_REGION: us-west1
   DEPLOY_FILES_BUCKET: gs://udap-idp-deploy-files
+  CLOUD_SQL_INSTANCE: udap-idp:us-west1:udap-pg
+  CLOUD_SQL_PROXY_VERSION: 2.28.3
+  CLOUD_SQL_PROXY_SHA256: a7005c702c875987bcece83230403f456a1388e4517faffaad9ff688fd2202a2
 
 jobs:
   prepare:
@@ -57,14 +83,23 @@ jobs:
       server: ${{ steps.server.outputs.server }}
       version: ${{ steps.server.outputs.version }}
       directory: ${{ steps.server.outputs.directory }}
+      build_source: ${{ steps.server.outputs.build_source }}
       service: ${{ steps.server.outputs.service }}
       smoke_url: ${{ steps.server.outputs.smoke_url }}
+      protected_url: ${{ steps.server.outputs.protected_url }}
+      protected_var: ${{ steps.server.outputs.protected_var }}
+      deploy_files: ${{ steps.server.outputs.deploy_files }}
+      db_secret: ${{ steps.server.outputs.db_secret }}
+      db_history_table: ${{ steps.server.outputs.db_history_table }}
+      db_history_schema: ${{ steps.server.outputs.db_history_schema }}
     steps:
     - name: Work out the server and version
       id: server
       env:
         INPUT_SERVER: ${{ inputs.server }}
         INPUT_VERSION: ${{ inputs.version }}
+        AUTH_ADMIN_URL: ${{ vars.AUTH_ADMIN_URL }}
+        IDP_ADMIN_URL: ${{ vars.IDP_ADMIN_URL }}
       run: |
         if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
           server="$INPUT_SERVER"; ver="$INPUT_VERSION"
@@ -77,17 +112,40 @@ jobs:
           exit 1
         fi
 
-        # smoke_url: a public page the new revision must answer with JSON.
+        # smoke_url: a public page the new revision must answer with JSON. Empty for a server that answers
+        # nobody anonymously; protected_url is then the address an anonymous request must be turned away from,
+        # and protected_var the repository variable that holds it. deploy_files: whether the server has untracked files in the bucket.
+        # db_secret: the settings secret whose ConnectionStrings:DefaultConnection names the database to migrate
+        # before the deploy. Empty for a server whose database this workflow does not migrate. db_history_*: the
+        # table that lists the database's applied migrations. build_source: the folder given to Cloud Build,
+        # relative to the server's directory.
+        deploy_files=true
+        build_source=.
+        protected_url=; protected_var=
+        db_secret=; db_history_table=; db_history_schema=
         case "$server" in
           auth-server)
             directory=examples/Udap.Auth.Server; service=udap-auth-server
-            smoke_url=https://securedcontrols.net/.well-known/openid-configuration ;;
+            smoke_url=https://securedcontrols.net/.well-known/openid-configuration
+            db_secret=udap_auth_appsettings; db_history_table=__migrations_history; db_history_schema=udap ;;
           idp)
             directory=examples/Udap.Identity.Provider; service=udap-idenity-provider
-            smoke_url=https://idp1.securedcontrols.net/.well-known/openid-configuration ;;
+            smoke_url=https://kappi.securedcontrols.net/.well-known/openid-configuration ;;
           proxy-server)
             directory=examples/Udap.Proxy.Server; service=udap-proxy-server
             smoke_url=https://fhirlabs.net/fhir/r4/.well-known/udap ;;
+          auth-admin)
+            directory=examples/Udap.Auth.Server.Admin; service=udap-auth-admin
+            smoke_url=; deploy_files=false
+            protected_url="$AUTH_ADMIN_URL"; protected_var=AUTH_ADMIN_URL
+            # The image needs the sibling project with the pages: examples/.gcloudignore limits the upload.
+            build_source=..
+            db_secret=udap_auth_appsettings; db_history_table=__migrations_history; db_history_schema=udap ;;
+          idp-admin)
+            directory=examples/Udap.Idp.Admin; service=udap-idp-admin
+            smoke_url=; deploy_files=false
+            protected_url="$IDP_ADMIN_URL"; protected_var=IDP_ADMIN_URL
+            build_source=.. ;;
           *)
             echo "::error::'$server' is not a server this workflow deploys"
             exit 1 ;;
@@ -96,6 +154,10 @@ jobs:
         {
           echo "server=$server"; echo "version=$ver"
           echo "directory=$directory"; echo "service=$service"; echo "smoke_url=$smoke_url"
+          echo "protected_url=$protected_url"; echo "protected_var=$protected_var"
+          echo "build_source=$build_source"
+          echo "deploy_files=$deploy_files"
+          echo "db_secret=$db_secret"; echo "db_history_table=$db_history_table"; echo "db_history_schema=$db_history_schema"
         } >> "$GITHUB_OUTPUT"
         echo "Deploying $server ($directory → $service) version $ver"
 
@@ -129,7 +191,7 @@ jobs:
       with:
         persist-credentials: false
 
-    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+    - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
       with:
         workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
         service_account: ${{ vars.GCP_DEPLOY_SA }}
@@ -138,6 +200,7 @@ jobs:
 
     # Certificates, keys and other files the build needs that are not in git. Only names are listed, never contents.
     - name: Put the untracked files in place
+      if: needs.prepare.outputs.deploy_files == 'true'
       run: |
         gcloud storage rsync --recursive "$DEPLOY_FILES_BUCKET/$SERVER" "$DIRECTORY" --project "$GCP_PROJECT"
         echo "Files from $DEPLOY_FILES_BUCKET/$SERVER:"
@@ -146,6 +209,13 @@ jobs:
     - name: Note the revision serving now
       id: previous
       run: |
+        # The first deploy of a service creates it: there is no revision to note and no traffic to check.
+        if ! gcloud run services describe "$SERVICE" --region "$GCP_REGION" --project "$GCP_PROJECT" \
+            --format='value(metadata.name)' >/dev/null 2>&1; then
+          echo "revision=" >> "$GITHUB_OUTPUT"
+          echo "$SERVICE does not exist yet: this deploy creates it."
+          exit 0
+        fi
         rev=$(gcloud run services describe "$SERVICE" --region "$GCP_REGION" --project "$GCP_PROJECT" \
           --format='value(status.traffic[0].revisionName)')
         echo "revision=$rev" >> "$GITHUB_OUTPUT"
@@ -159,15 +229,115 @@ jobs:
           exit 1
         fi
 
+    - name: Setup .NET
+      if: needs.prepare.outputs.db_secret != ''
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 10.0.x
+
+    # Scripting needs no database: it reads the migrations compiled into the project. The script is printed, so
+    # the run shows every statement the next step may execute.
+    - name: Script the database migrations
+      if: needs.prepare.outputs.db_secret != ''
+      working-directory: migrations/UdapDb.Postgres
+      env:
+        ConnStrName: none
+        MigrationsHistoryTable: ${{ needs.prepare.outputs.db_history_table }}
+        MigrationsHistorySchema: ${{ needs.prepare.outputs.db_history_schema }}
+      run: |
+        dotnet tool restore
+        dotnet restore
+        dotnet dotnet-ef migrations script --idempotent -c UdapDbContext -o "$RUNNER_TEMP/migrate.sql"
+        sed -i '1s/^\xEF\xBB\xBF//' "$RUNNER_TEMP/migrate.sql"
+        cat "$RUNNER_TEMP/migrate.sql"
+
+    # The database is migrated before the new revision is built, so a failed migration stops the deploy while the
+    # old revision still serves. The password goes from Secret Manager into a password file only this step reads;
+    # it is never printed.
+    - name: Apply the database migrations
+      if: needs.prepare.outputs.db_secret != ''
+      env:
+        DB_SECRET: ${{ needs.prepare.outputs.db_secret }}
+        HISTORY_TABLE: ${{ needs.prepare.outputs.db_history_table }}
+        HISTORY_SCHEMA: ${{ needs.prepare.outputs.db_history_schema }}
+      run: |
+        set -euo pipefail
+        command -v psql >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
+
+        proxy="$RUNNER_TEMP/cloud-sql-proxy"
+        curl -fsSL -o "$proxy" \
+          "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v$CLOUD_SQL_PROXY_VERSION/cloud-sql-proxy.linux.amd64"
+        echo "$CLOUD_SQL_PROXY_SHA256  $proxy" | sha256sum --check --quiet
+        chmod +x "$proxy"
+
+        export PGPASSFILE="$RUNNER_TEMP/pgpass"
+        "$proxy" --port 55432 "$CLOUD_SQL_INSTANCE" > "$RUNNER_TEMP/cloud-sql-proxy.log" 2>&1 &
+        proxy_pid=$!
+        trap 'kill "$proxy_pid" 2>/dev/null || true; rm -f "$PGPASSFILE"' EXIT
+        for i in $(seq 1 30); do
+          if (exec 3<>/dev/tcp/127.0.0.1/55432) 2>/dev/null; then break; fi
+          if ! kill -0 "$proxy_pid" 2>/dev/null || [ "$i" = 30 ]; then
+            echo "::error::The Cloud SQL Auth Proxy did not start."
+            cat "$RUNNER_TEMP/cloud-sql-proxy.log"
+            exit 1
+          fi
+          sleep 1
+        done
+
+        # Writes the password file and prints the database and user names, which are not secret.
+        names=$(gcloud secrets versions access latest --secret "$DB_SECRET" --project "$GCP_PROJECT" \
+          | python3 .github/scripts/pgpass-from-appsettings.py 127.0.0.1 55432 "$PGPASSFILE")
+        export PGHOST=127.0.0.1 PGPORT=55432 PGSSLMODE=disable
+        PGDATABASE=$(echo "$names" | sed -n 1p); PGUSER=$(echo "$names" | sed -n 2p)
+        export PGDATABASE PGUSER
+
+        history="${HISTORY_SCHEMA:+\"$HISTORY_SCHEMA\".}\"$HISTORY_TABLE\""
+        applied() { psql -X -At -v ON_ERROR_STOP=1 -c "select \"MigrationId\" from $history order by 1" | sort; }
+        # A database never migrated has no history table yet: then every migration is new.
+        applied > "$RUNNER_TEMP/before.txt" 2>/dev/null || : > "$RUNNER_TEMP/before.txt"
+        psql -X -q -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/migrate.sql"
+        applied > "$RUNNER_TEMP/after.txt"
+
+        new=$(comm -13 "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt")
+        if [ -z "$new" ]; then
+          echo "Database $PGDATABASE: no migration to apply." | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          { echo "Database $PGDATABASE: applied"; echo "$new" | sed 's/^/- /'; } | tee -a "$GITHUB_STEP_SUMMARY"
+        fi
+
     - name: Build and deploy (cloudbuild.yaml)
       working-directory: ${{ needs.prepare.outputs.directory }}
+      env:
+        BUILD_SOURCE: ${{ needs.prepare.outputs.build_source }}
       run: |
         gcloud builds submit --project "$GCP_PROJECT" --config cloudbuild.yaml \
-          --substitutions "TAG_NAME=$VERSION" .
+          --substitutions "TAG_NAME=$VERSION" "$BUILD_SOURCE"
 
     - name: Remove the untracked files
       if: always()
       run: git clean -fdx -- "$DIRECTORY"
+
+    # A server with no public page cannot be asked for its version. Ask Cloud Run instead: the newest revision
+    # is ready (so the app started), runs this version's image and gets the traffic.
+    - name: Check the revision Cloud Run serves
+      if: needs.prepare.outputs.smoke_url == ''
+      run: |
+        describe() {
+          gcloud run services describe "$SERVICE" --region "$GCP_REGION" --project "$GCP_PROJECT" --format="value($1)"
+        }
+        image=$(describe 'spec.template.spec.containers[0].image')
+        created=$(describe 'status.latestCreatedRevisionName')
+        ready=$(describe 'status.latestReadyRevisionName')
+        serving=$(describe 'status.traffic[0].revisionName')
+        echo "Image: $image"
+        echo "Newest revision: $created, newest ready revision: $ready, serving: $serving"
+        if [ "${image##*:}" != "$VERSION" ] || [ -z "$created" ] || [ "$created" != "$ready" ] || [ "$serving" != "$ready" ]; then
+          msg="$SERVICE is not serving $VERSION: image $image, newest revision $created, ready $ready, serving $serving."
+          echo "::error::$msg"
+          echo "### :x: $msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
+        echo "$SERVICE serves $VERSION ($ready)." | tee -a "$GITHUB_STEP_SUMMARY"
 
     - name: Summary
       env:
@@ -193,6 +363,7 @@ jobs:
   # ---------------------------------------------------------------------------
   smoke:
     needs: [ prepare, deploy ]
+    if: needs.prepare.outputs.smoke_url != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -210,6 +381,14 @@ jobs:
           if curl -fsS --max-time 20 "$SMOKE_URL" | jq -e . >/dev/null 2>&1; then
             serving=$(curl -fsS --max-time 20 "$version_url" | jq -r '.version // empty' 2>/dev/null)
             if [ "$serving" = "$VERSION" ]; then
+              # Post-quantum keys need OpenSSL 3.5 or newer in the image; /version says what the server found.
+              missing=$(curl -fsS --max-time 20 "$version_url" | jq -r '(.platform.postQuantumMissing // ["platform not reported"]) | join(", ")')
+              if [ -n "$missing" ]; then
+                msg="$SERVICE serves $VERSION without post-quantum support ($missing). $rollback"
+                echo "::error::$msg"
+                echo "### :x: $msg" >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+              fi
               echo "$SMOKE_URL answers with JSON, and $version_url reports $VERSION."
               curl -fsS --max-time 20 "$version_url" | jq . | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
@@ -222,3 +401,43 @@ jobs:
         echo "::error::$msg"
         echo "### :x: $msg" >> "$GITHUB_STEP_SUMMARY"
         exit 1
+
+  # ---------------------------------------------------------------------------
+  # A server behind Identity-Aware Proxy: the deploy job already checked the
+  # revision. Here, an anonymous request must NOT get a page: IAP redirects it
+  # to Google sign-in (302) or refuses it (401/403). A 2xx means the protection
+  # is off, which turns the run red.
+  # ---------------------------------------------------------------------------
+  smoke-protected:
+    needs: [ prepare, deploy ]
+    if: needs.prepare.outputs.smoke_url == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Check that anonymous requests are turned away
+      env:
+        PROTECTED_URL: ${{ needs.prepare.outputs.protected_url }}
+        PROTECTED_VAR: ${{ needs.prepare.outputs.protected_var }}
+        SERVICE: ${{ needs.prepare.outputs.service }}
+      run: |
+        if [ -z "$PROTECTED_URL" ]; then
+          echo "::notice::Repository variable $PROTECTED_VAR is not set: the anonymous-access check was skipped."
+          exit 0
+        fi
+        failed=0
+        for path in "" "_blazor/negotiate?negotiateVersion=1" "version"; do
+          url="${PROTECTED_URL%/}/$path"
+          status=$(curl -sS -o /dev/null --max-time 20 -w '%{http_code}' "$url" || echo 000)
+          echo "$url → $status"
+          case "$status" in
+            302|401|403) ;;
+            *) failed=1 ;;
+          esac
+        done
+        if [ "$failed" = 1 ]; then
+          msg="$SERVICE answered an anonymous request with something other than a sign-in redirect or a refusal. Check Identity-Aware Proxy on $PROTECTED_URL."
+          echo "::error::$msg"
+          echo "### :x: $msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
+        echo "$PROTECTED_URL turns anonymous requests away." | tee -a "$GITHUB_STEP_SUMMARY"

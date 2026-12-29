@@ -29,6 +29,10 @@ internal static class UdapUIServiceResolver
         => services.GetService<IUdapExternalLoginService>()
            ?? ActivatorUtilities.CreateInstance<UdapExternalLoginService>(services, services.GetUdapUserStore());
 
+    public static IUdapUserIdTokenLoginService GetUdapUserIdTokenLoginService(this IServiceProvider services)
+        => services.GetService<IUdapUserIdTokenLoginService>()
+           ?? ActivatorUtilities.CreateInstance<UdapUserIdTokenLoginService>(services, services.GetUdapUserStore());
+
     public static IUdapLogoutService GetUdapLogoutService(this IServiceProvider services)
         => services.GetService<IUdapLogoutService>() ?? ActivatorUtilities.CreateInstance<UdapLogoutService>(services);
 

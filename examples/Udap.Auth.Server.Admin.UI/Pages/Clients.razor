@@ -1,0 +1,164 @@
+@page "/Clients"
+@inject IAuthAdminData Data
+@inject TimeProvider Time
+
+<PageTitle>Registered clients - @AuthAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Registered clients</h1>
+    <p>The clients registered with this authorization server through UDAP dynamic client registration, with the
+        certificates they registered with. Read-only: a client changes by registering again.</p>
+</header>
+
+<LoadState What="clients" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var now = Time.GetUtcNow();
+    var shown = ClientOrder.Sort(_clients.Where(Matches), _order);
+
+    @if (_clients.FirstOrDefault(client => client.CertificateProblem != null)?.CertificateProblem is { } certificateProblem)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Title="The clients' certificates could not be read">
+            @certificateProblem
+        </FluentMessageBar>
+    }
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Name, client ID, community or issuer" Label="Search clients" />
+        <FluentSelect TOption="string" TValue="string" Items="@ClientOrder.All" @bind-Value="_order" Class="page-sort" AriaLabel="Order the clients by" data-testid="client-order" />
+        <span class="page-count">@(shown.Count == _clients.Count ? AuthAdminUI.Count(_clients.Count, "client", "clients") : $"{shown.Count} of {_clients.Count}")</span>
+    </div>
+
+    <div class="sg-rows">
+        @foreach (var client in shown)
+        {
+            var current = client.Certificates.Where(certificate => certificate.IsCurrent).ToList();
+            var worst = current.Select(certificate => AuthAdminUI.Validity(certificate.NotBefore, certificate.NotAfter, now))
+                .FirstOrDefault(state => state == "Expired") ?? current.Select(certificate => AuthAdminUI.Validity(certificate.NotBefore, certificate.NotAfter, now))
+                .FirstOrDefault(state => state != "Valid");
+
+            <details class="sg-item" @key="client.ClientId" data-testid="client-row">
+                <summary class="sg-row">
+                    <span class="sg-row-name">
+                        @(client.ClientName ?? client.ClientId)
+                        <span class="sg-row-under mono">@client.ClientId</span>
+                    </span>
+                    <span class="sg-row-facts">
+                        @(client.Community ?? "No community"), @ClientOrder.Fact(client, _order, AuthAdminUI.Utc)
+                    </span>
+                    <span class="sg-row-tags">
+                        @if (worst != null)
+                        {
+                            <StatusTag Status="@worst" />
+                        }
+                        <StatusTag Status="@AuthAdminUI.Enabled(client.Enabled)" />
+                    </span>
+                </summary>
+                <div class="sg-detail">
+                    <dl class="sg-facts">
+                        <dt>Issuer</dt>
+                        <dd>@(client.Issuer ?? "not recorded")</dd>
+                        <dt>Registered</dt>
+                        <dd>@AuthAdminUI.Utc(client.Created) UTC@(client.Updated is { } updated ? $", again {AuthAdminUI.Utc(updated)} UTC" : null)</dd>
+                        <dt>Grant types</dt>
+                        <dd>@(client.GrantTypes.Count == 0 ? "none" : string.Join(", ", client.GrantTypes))</dd>
+                        <dt>Redirect URIs</dt>
+                        <dd>@(client.RedirectUris.Count == 0 ? "none" : string.Join(", ", client.RedirectUris))</dd>
+                        <dt>@AuthAdminUI.Count(client.Scopes.Count, "scope", "scopes")</dt>
+                        <dd>
+                            <div class="sg-scopes">
+                                @foreach (var scope in client.Scopes)
+                                {
+                                    <span>@scope</span>
+                                }
+                            </div>
+                        </dd>
+                    </dl>
+
+                    @if (client.Properties.Count > 0)
+                    {
+                        <h3>Properties</h3>
+                        <dl class="sg-facts">
+                            @foreach (var property in client.Properties)
+                            {
+                                <dt>@property.Key</dt>
+                                <dd>@property.Value</dd>
+                            }
+                        </dl>
+                    }
+
+                    <h3>@AuthAdminUI.Count(client.Certificates.Count, "certificate", "certificates") registered with</h3>
+                    @if (client.Certificates.Count > 0)
+                    {
+                        <div class="sg-scroll">
+                            <table class="sg-table stack">
+                                <thead>
+                                    <tr><th>Subject</th><th>Issuer</th><th>Key</th><th>Valid (UTC)</th><th>SHA-256 thumbprint</th><th>Status</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var certificate in client.Certificates)
+                                    {
+                                        <tr>
+                                            <td data-label="Subject">@certificate.Subject</td>
+                                            <td data-label="Issuer">@certificate.Issuer</td>
+                                            <td data-label="Key">@certificate.KeyAlgorithm</td>
+                                            <td data-label="Valid (UTC)">@AuthAdminUI.Date(certificate.NotBefore) to @AuthAdminUI.Date(certificate.NotAfter)</td>
+                                            <td data-label="SHA-256 thumbprint" class="mono">@certificate.Thumbprint</td>
+                                            <td data-label="Status">
+                                                @if (certificate.IsCurrent)
+                                                {
+                                                    var state = AuthAdminUI.Validity(certificate.NotBefore, certificate.NotAfter, now);
+                                                    <StatusTag Status="@(state == "Valid" ? "Current" : state)" />
+                                                }
+                                                else
+                                                {
+                                                    <StatusTag Status="Retired" />
+                                                    @(certificate.RetiredUtc is { } retired ? $" {AuthAdminUI.Date(retired)}" : null)
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </details>
+        }
+        @if (shown.Count == 0)
+        {
+            <div class="sg-empty">@(_clients.Count == 0 ? "No client has registered yet." : "No client matches that search.")</div>
+        }
+    </div>
+}
+
+@code {
+    private List<RegisteredClient> _clients = [];
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string _order = ClientOrder.Name;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _clients = await Data.GetClients();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private bool Matches(RegisteredClient client) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(client.ClientName) || Contains(client.ClientId) || Contains(client.Community) || Contains(client.Issuer);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

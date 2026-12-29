@@ -16,6 +16,7 @@ using Udap.Common.Extensions;
 using Udap.Common.Models;
 using Udap.Model;
 using Udap.Util.Extensions;
+using Udap.Model.Statement;
 
 namespace Udap.Client;
 
@@ -201,6 +202,28 @@ public class UdapClientDiscoveryValidator : IUdapClientEvents
         string[]? subjectAltNames,
         JsonWebToken? jwt)
     {
+        var mlDsaAlgorithm = _publicCertificate == null ? null : MlDsaSigningAlgorithm.ForCertificate(_publicCertificate);
+
+        if (mlDsaAlgorithm != null)
+        {
+            var validatedToken = await tokenHandler.ValidateTokenAsync(
+                udapServerMetaData.SignedMetadata,
+                new TokenValidationParameters
+                {
+                    RequireSignedTokens = true,
+                    ValidateIssuer = true,
+                    ValidateIssuerSigningKey = true,
+                    ValidIssuers = subjectAltNames,
+                    ValidateAudience = false, // No aud for UDAP metadata
+                    ValidateLifetime = true,
+                    IssuerSigningKey = new X509SecurityKey(_publicCertificate),
+                    // The one algorithm this ML-DSA key signs with, not whatever the token's own alg header names.
+                    ValidAlgorithms = [mlDsaAlgorithm],
+                });
+
+            return validatedToken;
+        }
+
         var publicKey = _publicCertificate?.PublicKey.GetRSAPublicKey();
 
         if (publicKey != null)

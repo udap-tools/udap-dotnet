@@ -37,9 +37,11 @@ using Udap.Client;
 using Udap.Common;
 using Udap.Common.Certificates;
 using Udap.Common.Models;
+using Udap.Server.Configuration;
 using Udap.Server.Configuration.DependencyInjection;
 using Udap.Server.Registration;
 using Udap.Server.Security.Authentication.TieredOAuth;
+using Udap.Server.Services;
 using Udap.UI.Services;
 using Constants = Udap.Server.Constants;
 
@@ -266,6 +268,11 @@ public class UdapAuthServerPipeline
             path.Run(async ctx => await OnExternalLoginCallback(ctx));
         });
 
+        app.Map("/udapaccount/useridtoken", path =>
+        {
+            path.Run(async ctx => await OnUserIdTokenSignIn(ctx));
+        });
+
         app.Map("/UDAP_Ecosystem_Gears.png", path =>
         {
             path.Run(ctx => OnLogo(ctx));
@@ -329,6 +336,37 @@ public class UdapAuthServerPipeline
             new TestUserStoreAdapter(UserStore),
             ctx.RequestServices,
             Substitute.For<ILogger<UdapExternalLoginService>>());
+    }
+
+    public bool UserIdTokenSignInWasCalled { get; set; }
+
+    /// <summary>
+    /// The same Udap.UI service the UdapAccount/UserIdToken page uses, wired to this pipeline's user store
+    /// and <see cref="EventService"/>.
+    /// </summary>
+    private async Task OnUserIdTokenSignIn(HttpContext ctx)
+    {
+        UserIdTokenSignInWasCalled = true;
+
+        var service = new UdapUserIdTokenLoginService(
+            ctx.RequestServices.GetRequiredService<IIdentityServerInteractionService>(),
+            ctx.RequestServices.GetRequiredService<IPushedUserIdentityService>(),
+            EventService,
+            new TestUserStoreAdapter(UserStore ?? ctx.RequestServices.GetRequiredService<TestUserStore>()),
+            Options,
+            ctx.RequestServices.GetRequiredService<IOptionsMonitor<UserIdTokenOptions>>(),
+            Substitute.For<ILogger<UdapUserIdTokenLoginService>>());
+
+        var result = await service.SignInAsync(ctx, ctx.Request.Query[Options.UserInteraction.CustomRedirectReturnUrlParameter].FirstOrDefault());
+
+        // The service only ever returns a path on this server.
+        if (!UdapReturnUrl.IsLocalUrl(result.Url))
+        {
+            ctx.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+            return;
+        }
+
+        ctx.Response.Redirect(result.Url!);
     }
 
     private async Task OnLogin(HttpContext ctx)

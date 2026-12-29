@@ -1,0 +1,83 @@
+@page "/TieredClients"
+@inject IAuthAdminData Data
+
+<PageTitle>Tiered registrations - @AuthAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Tiered registrations</h1>
+    <p>The registrations this authorization server made for itself at upstream identity providers (Tiered OAuth).
+        One appears the first time a user signs in through that identity provider. Read-only.</p>
+</header>
+
+<LoadState What="tiered registrations" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var shown = _registrations.Where(Matches).OrderBy(registration => registration.IdPBaseUrl).ToList();
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Identity provider, client or community" Label="Search tiered registrations" />
+        <span class="page-count">@(shown.Count == _registrations.Count ? AuthAdminUI.Count(_registrations.Count, "registration", "registrations") : $"{shown.Count} of {_registrations.Count}")</span>
+    </div>
+
+    <div class="sg-rows">
+        @foreach (var registration in shown)
+        {
+            <details class="sg-item" data-testid="tiered-row">
+                <summary class="sg-row">
+                    <span class="sg-row-name">
+                        @registration.IdPBaseUrl
+                        <span class="sg-row-under">@registration.ClientName</span>
+                    </span>
+                    <span class="sg-row-facts">@registration.Community</span>
+                    <span class="sg-row-tags"><StatusTag Status="@AuthAdminUI.Enabled(registration.Enabled)" /></span>
+                </summary>
+                <div class="sg-detail">
+                    <dl class="sg-facts">
+                        <dt>Client ID</dt>
+                        <dd class="mono">@registration.ClientId</dd>
+                        <dt>Certificate SAN</dt>
+                        <dd>@registration.ClientUriSan</dd>
+                        <dt>Redirect URI</dt>
+                        <dd>@registration.RedirectUri</dd>
+                        <dt>Token endpoint</dt>
+                        <dd>@registration.TokenEndpoint</dd>
+                    </dl>
+                </div>
+            </details>
+        }
+        @if (shown.Count == 0)
+        {
+            <div class="sg-empty">@(_registrations.Count == 0 ? "No tiered registrations yet." : "No registration matches that search.")</div>
+        }
+    </div>
+}
+
+@code {
+    private List<TieredClientRegistration> _registrations = [];
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _registrations = await Data.GetTieredClients();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private bool Matches(TieredClientRegistration registration) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(registration.IdPBaseUrl) || Contains(registration.ClientName) || Contains(registration.ClientId) || Contains(registration.Community);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

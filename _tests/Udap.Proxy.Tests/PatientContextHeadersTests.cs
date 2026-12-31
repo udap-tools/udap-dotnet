@@ -147,3 +147,6 @@ public class UdapProxyPatientContextTests(UdapProxyFactory proxy)
 
 public class TefcaProxyPatientContextTests(TefcaProxyFactory proxy)
     : PatientContextHeadersTests<TefcaProxyFactory, global::Tefca.Proxy.Server.ServiceAccountCredentialCache>(proxy);
+
+public class MtlsProxyPatientContextTests(MtlsProxyFactory proxy)
+    : PatientContextHeadersTests<MtlsProxyFactory, global::mTLS.Proxy.Server.ServiceAccountCredentialCache>(proxy);

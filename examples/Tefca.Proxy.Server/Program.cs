@@ -7,7 +7,6 @@
 // */
 #endregion
 
-using Microsoft.AspNetCore.Authorization;
 using System.Net.Http.Headers;
 using System.Text;
 using Google.Apis.Auth.OAuth2;
@@ -100,7 +99,7 @@ builder.Services.AddReverseProxy()
                 var resolveAccessToken = await ResolveAccessToken(builderContext.Route.Metadata);
                 context.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolveAccessToken);
                 
-                SetProxyHeaders(context);
+                BackendAuthorizationHeaders.TrySetFromToken(context.ProxyRequest, context.HttpContext, context.HttpContext.User);
             });
         }
 
@@ -115,7 +114,7 @@ builder.Services.AddReverseProxy()
                     string accessToken = await googleCredentials.UnderlyingCredential.GetAccessTokenForRequestAsync();
                     context.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-                    SetProxyHeaders(context);
+                    BackendAuthorizationHeaders.TrySetFromToken(context.ProxyRequest, context.HttpContext, context.HttpContext.User);
                 });
             }
         }
@@ -276,46 +275,6 @@ async Task<byte[]?> GetFhirMetadata(ResponseTransformContext responseTransformCo
     }
 
     return null;
-}
-
-void SetProxyHeaders(RequestTransformContext requestTransformContext)
-{
-    // The validated principal, never the raw Authorization header: routes without a policy also reach this
-    // code, with a token that failed validation.
-    var principal = requestTransformContext.HttpContext.User;
-
-    if (principal.Identity is not { IsAuthenticated: true })
-    {
-        return;
-    }
-
-    // The patient comes from the validated token alone. The authorization server chose it when the user
-    // signed in; a patient the caller names in a header never gets this far.
-    if (BackendAuthorizationHeaders.TrySet(
-            requestTransformContext.ProxyRequest,
-            principal.FindAll("scope").Select(c => c.Value),
-            principal.FindFirst("iss")?.Value,
-            principal.FindFirst("patient")?.Value))
-    {
-        return;
-    }
-
-    // A route anyone may call (the capability statement) is not refused over a token it never asked for.
-    // It goes on with the token's scopes and no patient, as before.
-    if (requestTransformContext.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() == null)
-    {
-        BackendAuthorizationHeaders.Set(
-            requestTransformContext.ProxyRequest,
-            principal.FindAll("scope").Select(c => c.Value),
-            principal.FindFirst("iss")?.Value);
-        return;
-    }
-
-    // A response set by a request transform stops YARP from forwarding the request.
-    var response = requestTransformContext.HttpContext.Response;
-    response.StatusCode = StatusCodes.Status403Forbidden;
-    response.Headers.WWWAuthenticate =
-        "Bearer error=\"insufficient_scope\", error_description=\"The access token has a patient scope and names no patient\"";
 }
 
 // A valid FHIR id: characters other than A-Z, a-z, 0-9, '-' and '.' become '-', at most 64 characters.

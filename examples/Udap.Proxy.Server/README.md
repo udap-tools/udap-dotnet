@@ -34,6 +34,8 @@ The proxy tells the FHIR server which patient a token is for (`X-Authorization-P
 
 A token with a `patient/` scope and no `patient` claim is answered with `403` and is not forwarded: without a patient, the FHIR server could not hold the scope to one person's data.
 
+`Patient/$match` and `Patient/$idi-match` are answered by the proxy itself, with a patient search on the FHIR server. That search carries the same authorization headers, so the FHIR server applies the token's scopes to it too. The request and response bodies hold patient demographics and are never logged.
+
 ### Transforms
 
 URLs in FHIR resources (e.g., paging links) must be transformed from backend URLs to proxy-facing URLs.

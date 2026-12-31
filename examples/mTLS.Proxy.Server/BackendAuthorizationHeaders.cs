@@ -7,6 +7,8 @@
 // */
 #endregion
 
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Udap.Util.Extensions;
 
 namespace mTLS.Proxy.Server;
@@ -75,6 +77,49 @@ public static class BackendAuthorizationHeaders
     public static bool IsFhirId(string? value) =>
         value is { Length: >= 1 and <= 64 } &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.');
+
+    /// <summary>
+    /// Passes the authorization of a validated access token to the store, for every request the proxy makes on a
+    /// caller's behalf. An unauthenticated caller has none, so nothing is set.
+    /// </summary>
+    /// <param name="proxyRequest">The request to the store.</param>
+    /// <param name="httpContext">The caller's request.</param>
+    /// <param name="token">The principal of the validated token, never claims read from the raw header.</param>
+    /// <returns>
+    /// False when the token has a patient scope and names no patient, on a route that requires authorization. The
+    /// caller has been answered 403 then, and the request must not be sent.
+    /// </returns>
+    public static bool TrySetFromToken(HttpRequestMessage proxyRequest, HttpContext httpContext, ClaimsPrincipal token)
+    {
+        if (token.Identity is not { IsAuthenticated: true })
+        {
+            return true;
+        }
+
+        var scopes = token.FindAll("scope").Select(c => c.Value).ToList();
+        var issuer = token.FindFirst("iss")?.Value;
+
+        // The patient comes from the validated token alone. The authorization server chose it when the user
+        // signed in; a patient the caller names in a header never gets this far.
+        if (TrySet(proxyRequest, scopes, issuer, token.FindFirst("patient")?.Value))
+        {
+            return true;
+        }
+
+        // A route anyone may call (the capability statement) is not refused over a token it never asked for.
+        // It goes on with the token's scopes and no patient.
+        if (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() == null)
+        {
+            Set(proxyRequest, scopes, issuer);
+            return true;
+        }
+
+        // A response set by a request transform stops YARP from forwarding the request.
+        httpContext.Response.StatusCode = StatusCodes.Status403Forbidden;
+        httpContext.Response.Headers.WWWAuthenticate =
+            "Bearer error=\"insufficient_scope\", error_description=\"The access token has a patient scope and names no patient\"";
+        return false;
+    }
 
     /// <summary>
     /// Passes the access token's scopes and issuer to the store, the Google Cloud way, and the patient the

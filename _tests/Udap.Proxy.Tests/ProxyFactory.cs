@@ -11,6 +11,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -22,12 +24,15 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Udap.Proxy.Server.IDIPatientMatch;
 using Udap.Proxy.Server.Services;
 using Serilog;
 using Serilog.Core;
 using Yarp.ReverseProxy.Forwarder;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
+using OperationOutcome = Hl7.Fhir.Model.OperationOutcome;
+using Parameters = Hl7.Fhir.Model.Parameters;
 
 // The proxies share Serilog's static logger, so only one may run at a time.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
@@ -55,7 +60,17 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
     /// <summary>Settings that let this proxy start and reach the backend without real credentials.</summary>
     protected virtual IEnumerable<KeyValuePair<string, string?>> Settings => [];
 
+    /// <summary>False leaves the proxy with nothing but its own configuration to validate a token with.</summary>
+    protected virtual bool TrustsTestTokens => true;
+
     protected virtual void ConfigureProxyServices(IServiceCollection services) { }
+
+    /// <summary>The status and body the backend answers with.</summary>
+    public (HttpStatusCode Status, string Body) BackendAnswer
+    {
+        get => _backend.Answer;
+        set => _backend.Answer = value;
+    }
 
     /// <summary>
     /// Sends a GET through the proxy. Returns the headers the backend received.
@@ -125,6 +140,30 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
         return (response, _backend.Received);
     }
 
+    /// <summary>
+    /// The same, and returns everything the proxy wrote to the console meanwhile, which is also where it logs.
+    /// </summary>
+    public async Task<(HttpResponseMessage Response, HttpRequestMessage? Received, string Output)> ExchangeAndCaptureAsync(
+        HttpRequestMessage request)
+    {
+        // Started first: what a proxy writes while starting is not about the request.
+        _ = Server;
+
+        var console = Console.Out;
+        await using var output = new StringWriter();
+        Console.SetOut(TextWriter.Synchronized(output));
+
+        try
+        {
+            var (response, received) = await ExchangeAsync(request);
+            return (response, received, output.ToString());
+        }
+        finally
+        {
+            Console.SetOut(console);
+        }
+    }
+
     public static string CreateToken(params string[] scopes) => CreateToken(SigningKey, scopes);
 
     /// <summary>A token the authorization server issued for one patient.</summary>
@@ -133,6 +172,14 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
 
     /// <summary>A well-formed token the proxy has no reason to believe.</summary>
     public static string CreateForgedToken(params string[] scopes) => CreateToken(UntrustedKey, scopes);
+
+    /// <summary>A token the authorization server did issue, no longer valid.</summary>
+    public static string CreateExpiredToken(params string[] scopes) =>
+        CreateToken(SigningKey, Issuer, DateTime.UtcNow.AddHours(-1), scopes);
+
+    /// <summary>A token signed with the right key by an issuer the proxy does not know.</summary>
+    public static string CreateOtherIssuersToken(params string[] scopes) =>
+        CreateToken(SigningKey, "https://other-issuer.example.com", DateTime.UtcNow.AddMinutes(5), scopes);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -150,14 +197,19 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
         {
             services.RemoveAll<IForwarderHttpClientFactory>();
             services.AddSingleton<IForwarderHttpClientFactory>(_backend);
-            services.PostConfigureAll<JwtBearerOptions>(options =>
+            services.ConfigureHttpClientDefaults(client => client.ConfigurePrimaryHttpMessageHandler(() => _backend));
+
+            if (TrustsTestTokens)
             {
-                options.Authority = null;
-                options.ConfigurationManager = null;
-                options.Configuration = new OpenIdConnectConfiguration();
-                options.TokenValidationParameters.ValidIssuer = Issuer;
-                options.TokenValidationParameters.IssuerSigningKey = SigningKey;
-            });
+                services.PostConfigureAll<JwtBearerOptions>(options =>
+                {
+                    options.Authority = null;
+                    options.ConfigurationManager = null;
+                    options.Configuration = new OpenIdConnectConfiguration();
+                    options.TokenValidationParameters.ValidIssuer = Issuer;
+                    options.TokenValidationParameters.IssuerSigningKey = SigningKey;
+                });
+            }
 
             ConfigureProxyServices(services);
         });
@@ -166,11 +218,16 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
     private static SymmetricSecurityKey Key(string value) => new(Encoding.UTF8.GetBytes(value));
 
     private static string CreateToken(SecurityKey key, string[] scopes, params Claim[] otherClaims) =>
+        CreateToken(key, Issuer, DateTime.UtcNow.AddMinutes(5), scopes, otherClaims);
+
+    private static string CreateToken(
+        SecurityKey key, string issuer, DateTime expires, string[] scopes, params Claim[] otherClaims) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
-            Issuer = Issuer,
+            Issuer = issuer,
             Subject = new ClaimsIdentity([.. scopes.Select(scope => new Claim("scope", scope)), .. otherClaims]),
-            Expires = DateTime.UtcNow.AddMinutes(5),
+            NotBefore = expires.AddHours(-1),
+            Expires = expires,
             SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256)
         });
 
@@ -180,10 +237,12 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
             Task.FromResult<string?>(BackendToken);
     }
 
-    /// <summary>Takes the place of the HTTP client YARP forwards with.</summary>
+    /// <summary>Takes the place of the HTTP client YARP forwards with, and of every other one the proxy uses.</summary>
     private sealed class RecordingBackend : HttpMessageHandler, IForwarderHttpClientFactory
     {
         public HttpRequestMessage? Received { get; set; }
+
+        public (HttpStatusCode Status, string Body) Answer { get; set; } = (HttpStatusCode.OK, "");
 
         public HttpMessageInvoker CreateClient(ForwarderHttpClientContext context) => new(this, disposeHandler: false);
 
@@ -191,10 +250,10 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
         {
             Received = request;
 
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            return Task.FromResult(new HttpResponseMessage(Answer.Status)
             {
                 RequestMessage = request,
-                Content = new StringContent("")
+                Content = new StringContent(Answer.Body)
             });
         }
     }
@@ -202,8 +261,23 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
 
 public sealed class UdapProxyFactory : ProxyFactory<OperationMiddleware>
 {
-    protected override void ConfigureProxyServices(IServiceCollection services) =>
+    protected override void ConfigureProxyServices(IServiceCollection services)
+    {
         services.Replace(ServiceDescriptor.Singleton<IAccessTokenService, StubAccessTokenService>());
+
+        // The operations as they are, without the FHIR packages their profile validation loads: those are not in the
+        // repository. Udap.Idi.Patient.Match.Tests covers that validation.
+        services.RemoveAll<IFhirOperation>();
+        services.AddSingleton<IFhirOperation>(provider =>
+            ActivatorUtilities.CreateInstance<OpMatch>(provider, new AnyParametersValidator()));
+        services.AddSingleton<IFhirOperation>(provider =>
+            ActivatorUtilities.CreateInstance<OpIdiMatch>(provider, new AnyParametersValidator()));
+    }
+
+    private sealed class AnyParametersValidator : IPatientMatchInValidator
+    {
+        public Task<OperationOutcome?> Validate(Parameters parameters) => Task.FromResult<OperationOutcome?>(null);
+    }
 }
 
 public sealed class TefcaProxyFactory : ProxyFactory<global::Tefca.Proxy.Server.ServiceAccountCredentialCache>
@@ -211,17 +285,45 @@ public sealed class TefcaProxyFactory : ProxyFactory<global::Tefca.Proxy.Server.
     protected override IEnumerable<KeyValuePair<string, string?>> Settings => RouteAccessTokens.Settings;
 }
 
-public sealed class MtlsProxyFactory : ProxyFactory<global::mTLS.Proxy.Server.ServiceAccountCredentialCache>
+public class MtlsProxyFactory : ProxyFactory<global::mTLS.Proxy.Server.ServiceAccountCredentialCache>
 {
     // BehindLoadBalancer: the load balancer terminates mTLS, so the proxy loads no server certificate.
-    // The routes then name a policy that is not registered, so they are opened here.
+    // The client certificate, and the policy the routes name, are stood in for below.
     protected override IEnumerable<KeyValuePair<string, string?>> Settings =>
     [
         .. RouteAccessTokens.Settings,
-        new("BehindLoadBalancer", "true"),
-        new("ReverseProxy:Routes:gFhirLab-route:AuthorizationPolicy", "anonymous"),
-        new("ReverseProxy:Routes:gFhirLab-route-base-secured:AuthorizationPolicy", "anonymous")
+        new("BehindLoadBalancer", "true")
     ];
+
+    protected override void ConfigureProxyServices(IServiceCollection services)
+    {
+        services.AddAuthentication(ClientCertificateStub.Scheme)
+            .AddScheme<AuthenticationSchemeOptions, ClientCertificateStub>(ClientCertificateStub.Scheme, null);
+        services.AddAuthorizationBuilder()
+            .AddPolicy("mTLS_Policy", policy => policy.RequireAuthenticatedUser());
+    }
+
+    /// <summary>Every caller has presented a client certificate the proxy accepts.</summary>
+    private sealed class ClientCertificateStub(
+        IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Scheme = "ClientCertificateStub";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var certificate = new ClaimsIdentity([new Claim(ClaimTypes.Name, "client-certificate")], Scheme);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(certificate), Scheme)));
+        }
+    }
+}
+
+/// <summary>The mTLS proxy, deployed without the setting that says whose tokens to accept.</summary>
+public sealed class MtlsProxyWithoutAuthorityFactory : MtlsProxyFactory
+{
+    protected override IEnumerable<KeyValuePair<string, string?>> Settings => [.. base.Settings, new("Jwt:Authority", "")];
+
+    protected override bool TrustsTestTokens => false;
 }
 
 /// <summary>Gives the routes a configured backend token, in place of a Google service account key.</summary>

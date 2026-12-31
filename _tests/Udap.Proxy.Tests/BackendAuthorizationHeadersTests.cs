@@ -35,7 +35,7 @@ public abstract class BackendAuthorizationHeadersTests<TFactory, TEntryPoint>(TF
         ("x-authorization-patient", Forged),
         ("X-Authorization-Not-Invented-Yet", Forged),
         ("X-Consent-Scope", Forged),
-        ("X-Unrelated", "kept")
+        ("X-Request-Id", "kept")
     ];
 
     [Fact]
@@ -48,7 +48,7 @@ public abstract class BackendAuthorizationHeadersTests<TFactory, TEntryPoint>(TF
         ShouldHoldNothingForged(received);
         received.GetValues("X-Authorization-Scope").ShouldBe(["system/Observation.rs system/Patient.rs"]);
         received.GetValues("X-Authorization-Issuer").ShouldBe([Proxy.TokenIssuer]);
-        received.GetValues("X-Unrelated").ShouldBe(["kept"]);
+        received.GetValues("X-Request-Id").ShouldBe(["kept"]);
     }
 
     [Theory]
@@ -61,7 +61,7 @@ public abstract class BackendAuthorizationHeadersTests<TFactory, TEntryPoint>(TF
         ShouldHoldNothingForged(received);
         received.Contains("X-Authorization-Scope").ShouldBeFalse();
         received.Contains("X-Authorization-Issuer").ShouldBeFalse();
-        received.GetValues("X-Unrelated").ShouldBe(["kept"]);
+        received.GetValues("X-Request-Id").ShouldBe(["kept"]);
     }
 
     private static void ShouldHoldNothingForged(HttpRequestHeaders received) =>

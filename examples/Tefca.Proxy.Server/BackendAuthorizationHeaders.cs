@@ -28,6 +28,9 @@ public static class BackendAuthorizationHeaders
     public const string Scope = "X-Authorization-Scope";
     public const string Issuer = "X-Authorization-Issuer";
 
+    // Makes the store run another method than the one the proxy authorized.
+    private const string MethodOverride = "X-HTTP-Method-Override";
+
     // Whole families, not names: a header the store learns to read later is covered too.
     private static readonly string[] ReservedPrefixes = ["X-Authorization-", "X-Consent-"];
 
@@ -71,8 +74,13 @@ public static class BackendAuthorizationHeaders
         proxyRequest.Headers.Add(Issuer, issuer);
     }
 
-    private static bool IsReserved(string headerName)
+    internal static bool IsReserved(string headerName)
     {
+        if (headerName.Equals(MethodOverride, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         foreach (var prefix in ReservedPrefixes)
         {
             if (headerName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))

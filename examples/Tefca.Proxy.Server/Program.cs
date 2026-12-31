@@ -87,12 +87,8 @@ builder.Services.AddReverseProxy()
     })
     .AddTransforms(builderContext =>
     {
-        // Every route, before any transform that sets one of these headers.
-        builderContext.AddRequestTransform(context =>
-        {
-            BackendAuthorizationHeaders.RemoveCallerSupplied(context.ProxyRequest);
-            return ValueTask.CompletedTask;
-        });
+        // Every route, before any transform that sets a header.
+        BackendRequestFilter.AddTo(builderContext, builder.Configuration);
 
         // Conditionally add a transform for routes that require auth.
         if (builderContext.Route.Metadata != null &&

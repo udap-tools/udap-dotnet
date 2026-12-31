@@ -151,19 +151,8 @@ builder.Services.AddReverseProxy()
     })
     .AddTransforms(builderContext =>
     {
-        // Every route, before any transform that sets one of these headers.
-        builderContext.AddRequestTransform(context =>
-        {
-            BackendAuthorizationHeaders.RemoveCallerSupplied(context.ProxyRequest);
-            return ValueTask.CompletedTask;
-        });
-
-        // Always forward encoding headers for all routes
-        builderContext.AddRequestTransform(context =>
-        {
-            ForwardEncodingHeaders(context.HttpContext, context.ProxyRequest);
-            return ValueTask.CompletedTask;
-        });
+        // Every route, before any transform that sets a header.
+        BackendRequestFilter.AddTo(builderContext, builder.Configuration);
 
         builderContext.AddRequestTransform(async context =>
         {
@@ -466,20 +455,4 @@ void SetProxyHeaders(RequestTransformContext requestTransformContext)
         requestTransformContext.ProxyRequest,
         principal.FindAll("scope").Select(c => c.Value),
         principal.FindFirst("iss")?.Value);
-}
-
-void ForwardEncodingHeaders(HttpContext httpContext, HttpRequestMessage proxyRequest)
-{
-    // Forward Accept-Encoding from client to backend
-    if (httpContext.Request.Headers.TryGetValue("Accept-Encoding", out var encodings))
-    {
-        proxyRequest.Headers.Remove("Accept-Encoding");
-        proxyRequest.Headers.Add("Accept-Encoding", encodings.ToArray());
-    }
-    // Forward Content-Encoding if present
-    if (httpContext.Request.Headers.TryGetValue("Content-Encoding", out var contentEncodings))
-    {
-        proxyRequest.Headers.Remove("Content-Encoding");
-        proxyRequest.Headers.Add("Content-Encoding", contentEncodings.ToArray());
-    }
 }

@@ -41,7 +41,7 @@ namespace Udap.Proxy.Tests;
 public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPoint> where TEntryPoint : class
 {
     private const string Issuer = "https://proxy-tests.example.com";
-    private const string BackendToken = "backend-token";
+    public const string BackendToken = "backend-token";
     private static readonly SymmetricSecurityKey SigningKey = Key("proxy-tests-signing-key-0123456789-0123456789");
     private static readonly SymmetricSecurityKey UntrustedKey = Key("some-other-signing-key-0123456789-0123456789");
 
@@ -63,7 +63,6 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
     public async Task<HttpRequestHeaders> SendAsync(
         string path, string? bearerToken, params (string Name, string Value)[] callerHeaders)
     {
-        using var client = CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
 
         if (bearerToken != null)
@@ -75,6 +74,33 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
         {
             request.Headers.Add(name, value);
         }
+
+        return (await ForwardAsync(request)).Headers;
+    }
+
+    /// <summary>
+    /// Sends a request through the proxy. Returns the request the backend received.
+    /// </summary>
+    public Task<HttpRequestMessage> ForwardAsync(HttpRequestMessage request) => ForwardAsync(this, request);
+
+    /// <summary>
+    /// The same, through a proxy started with extra configuration.
+    /// </summary>
+    public async Task<HttpRequestMessage> ForwardAsync(
+        HttpRequestMessage request, params (string Key, string Value)[] configuration)
+    {
+        Log.Logger = Logger.None;
+        await using var proxy = WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configurationBuilder) =>
+            configurationBuilder.AddInMemoryCollection(
+                configuration.Select(setting => new KeyValuePair<string, string?>(setting.Key, setting.Value)))));
+
+        return await ForwardAsync(proxy, request);
+    }
+
+    private async Task<HttpRequestMessage> ForwardAsync(
+        WebApplicationFactory<TEntryPoint> proxy, HttpRequestMessage request)
+    {
+        using var client = proxy.CreateClient();
 
         _backend.Received = null;
         using var response = await client.SendAsync(request);
@@ -137,13 +163,13 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
     /// <summary>Takes the place of the HTTP client YARP forwards with.</summary>
     private sealed class RecordingBackend : HttpMessageHandler, IForwarderHttpClientFactory
     {
-        public HttpRequestHeaders? Received { get; set; }
+        public HttpRequestMessage? Received { get; set; }
 
         public HttpMessageInvoker CreateClient(ForwarderHttpClientContext context) => new(this, disposeHandler: false);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Received = request.Headers;
+            Received = request;
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {

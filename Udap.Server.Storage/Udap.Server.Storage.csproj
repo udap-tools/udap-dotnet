@@ -33,7 +33,7 @@
 		</PackageReference>
 		<PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
 		<PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.16" />
-		<PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
+		<PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.26.0" />
 		<None Include="docs\README.md" Pack="true" PackagePath="\" />
 		<None Include="../artwork/UDAP_Ecosystem_Gears 48X48.jpg" Pack="true" PackagePath="\" />
 	</ItemGroup>

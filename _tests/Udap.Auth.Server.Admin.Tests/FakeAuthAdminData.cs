@@ -28,6 +28,7 @@ public class FakeAuthAdminData : IAuthAdminData
     public List<RegisteredClient> Clients { get; } = [];
     public List<TieredClientRegistration> TieredClients { get; } = [];
     public List<TrustedIdentityService> Services { get; } = [];
+    public List<AuthUser> Users { get; } = [];
     public Overview Overview { get; } = new()
     {
         DatabaseProvider = "A test", DatabaseHost = "nowhere", DatabaseName = "memory",
@@ -94,6 +95,9 @@ public class FakeAuthAdminData : IAuthAdminData
 
         Services.Add(new TrustedIdentityService { Id = 1, Issuer = "https://idp.example.com", Name = "Example identity provider", Enabled = true });
         Services.Add(new TrustedIdentityService { Id = 2, Issuer = "https://login.example.org", Enabled = false, Audiences = "app-one" });
+
+        Users.Add(new AuthUser { Id = "idp-1-1", UserName = "alice@example.com", Name = "Alice Newman", Email = "alice@example.com", HasPassword = true, Patient = "patient-alice-1" });
+        Users.Add(new AuthUser { Id = "ext-2", UserName = "external-2", ExternalLogins = 1 });
     }
 
     public static X509Certificate2 Certificate(string subject, DateTimeOffset notBefore, DateTimeOffset notAfter)
@@ -132,6 +136,8 @@ public class FakeAuthAdminData : IAuthAdminData
     public Task<List<TrustedIdentityService>> GetTrustedIdentityServices(CancellationToken token = default) => Read(Services);
     public Task<TrustedIdentityService> Save(TrustedIdentityService service, CancellationToken token = default) => Task.FromResult(service);
     public Task<bool> DeleteTrustedIdentityService(int id, CancellationToken token = default) => Task.FromResult(true);
+    public Task<List<AuthUser>> GetUsers(CancellationToken token = default) => Read(Users);
+    public Task SetUserPatient(string userId, string? patient, CancellationToken token = default) => Task.CompletedTask;
 
     public Task<IdentityServiceKeys> ReadIdentityServiceKeys(string issuer, string? jwksUri, CancellationToken token = default)
     {

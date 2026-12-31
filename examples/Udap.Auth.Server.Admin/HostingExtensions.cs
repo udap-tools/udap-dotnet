@@ -16,6 +16,7 @@ using Udap.Auth.Server.Admin.Services.DataBase;
 using Udap.Auth.Server.Admin.UI;
 using Udap.Server.Storage.DbContexts;
 using Udap.Server.Storage.Entities;
+using Udap.UI.AspNetIdentity;
 
 namespace Udap.Auth.Server.Admin;
 
@@ -57,6 +58,9 @@ public static class HostingExtensions
         });
         // Only read, for when a client last had a token grant stored.
         services.AddOperationalDbContext<NpgsqlPersistedGrantDbContext>(options => options.ConfigureDbContext = configureDatabase);
+        // The users and their claims, for the patient record a user is tied to. Only the context: no user
+        // manager, no stores.
+        services.AddDbContext<UdapIdentityDbContext>(configureDatabase);
 
         services.AddScoped<ICommunityService, CommunityService>();
         services.AddScoped<IAnchorService, AnchorService>();

@@ -256,8 +256,27 @@ public class UdapUIServicesTests
         Assert.NotNull(await store.FindByExternalProviderAsync("oidc", "abc"));
     }
 
+    [Theory]
+    [InlineData(TieredOAuthAuthenticationDefaults.AuthenticationScheme, "https://idp.hospital.example")]
+    [InlineData("oidc", null)]
+    public async Task ExternalCallback_UpstreamPatientClaim_IsNotStoredOnTheProvisionedUser(string scheme, string? issuer)
+    {
+        var users = new List<TestUser>();
+        var store = new TestUserStoreAdapter(new TestUserStore(users));
+
+        await RunExternalCallback(store, scheme, issuer, "1001",
+            new Claim("name", "Alice"),
+            new Claim("patient", "upstream-patient"),
+            new Claim("patient", "another-upstream-patient"));
+
+        var provisioned = Assert.Single(users);
+        Assert.Contains(provisioned.Claims, c => c is { Type: "name", Value: "Alice" });
+        Assert.DoesNotContain(provisioned.Claims, c => c.Type == "patient");
+    }
+
     /// <summary>Runs ProcessCallbackAsync for an external login and returns the local subject id it signed in.</summary>
-    private static async Task<string> RunExternalCallback(IUdapUserStore store, string scheme, string? issuer, string sub)
+    private static async Task<string> RunExternalCallback(
+        IUdapUserStore store, string scheme, string? issuer, string sub, params Claim[] upstreamClaims)
     {
         var properties = new AuthenticationProperties();
         properties.Items["scheme"] = scheme;
@@ -267,7 +286,7 @@ public class UdapUIServicesTests
             properties.Items[TieredOAuthAuthenticationDefaults.IdPIssuerItem] = issuer;
         }
 
-        var externalUser = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("sub", sub) }, "external"));
+        var externalUser = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", sub), .. upstreamClaims], "external"));
         var ticket = new AuthenticationTicket(externalUser, properties, IdentityServerConstants.ExternalCookieAuthenticationScheme);
 
         ClaimsPrincipal? signedIn = null;

@@ -1,0 +1,194 @@
+@page "/Users"
+@inject IAuthAdminData Data
+
+<PageTitle>Users - @AuthAdminUI.AppName</PageTitle>
+
+<header class="page-head">
+    <h1>Users</h1>
+    <p>The people who sign in at this authorization server, and the patient record each account is tied to.
+        Passwords cannot be seen or changed here.</p>
+</header>
+
+<LoadState What="users" Loading="@_loading" Error="@_error" />
+
+@if (!_loading && _error == null)
+{
+    var shown = _users.Where(Matches).ToList();
+
+    <div class="page-tools">
+        <SearchBox @bind-Value="_search" Placeholder="Name, email, subject or patient id" Label="Search users" />
+        <span class="page-count">@(shown.Count == _users.Count ? AuthAdminUI.Count(_users.Count, "user", "users") : $"{shown.Count} of {_users.Count}")</span>
+    </div>
+
+    <div class="sg-rows">
+        @foreach (var user in shown)
+        {
+            <details class="sg-item" @key="user.Id" data-testid="user-row">
+                <summary class="sg-row">
+                    <span class="sg-row-name">
+                        @Title(user)
+                        @if ((user.Email ?? user.UserName) is { } under && under != Title(user))
+                        {
+                            <span class="sg-row-under">@under</span>
+                        }
+                    </span>
+                    <span class="sg-row-facts">Signs in with @SignsInWith(user)</span>
+                    <span class="sg-row-tags">
+                        <StatusTag Status="@(user.Patient == null ? "No patient" : "Patient set")" />
+                    </span>
+                </summary>
+                <div class="sg-detail">
+                    <dl class="sg-facts">
+                        <dt>Subject (sub)</dt>
+                        <dd class="mono">@user.Id</dd>
+                        <dt>User name</dt>
+                        <dd>@user.UserName</dd>
+                        <dt>Email</dt>
+                        <dd>@(user.Email ?? "none")</dd>
+                        <dt>Patient record</dt>
+                        <dd class="mono" data-testid="user-patient">@(user.Patient ?? "none")</dd>
+                    </dl>
+                    <div class="sg-actions">
+                        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Edit())"
+                                      OnClick="@(() => Edit(user))" data-testid="user-patient-edit">@(user.Patient == null ? "Set patient record" : "Change patient record")</FluentButton>
+                    </div>
+                </div>
+            </details>
+        }
+        @if (shown.Count == 0)
+        {
+            <div class="sg-empty">@(_users.Count == 0 ? "Nobody has an account here yet." : "No user matches that search.")</div>
+        }
+    </div>
+
+    <div class="sg-card" style="margin-top: 1.25rem;">
+        <h2>What the patient record does</h2>
+        <p>When a user approves an app that asks for one patient's data (a <code>patient/</code> scope or
+            <code>launch/patient</code>), the authorization server puts this patient id in the access token and
+            tells the app which patient it was given. The FHIR server then gives the app that patient's data and
+            no other. The app never chooses the patient.</p>
+        <p>The id must be the id of a Patient resource in the FHIR store this server protects. A user with no
+            patient record gets a token that names no patient, and the FHIR server refuses its patient scopes.
+            A change applies the next time the user approves an app: tokens already issued keep their patient.</p>
+    </div>
+}
+
+<ModalDialog Open="@(_edit != null)" Title="Patient record" OnDismiss="CloseEdit" data-testid="user-patient-dialog">
+    <ChildContent>
+        @if (_edit != null)
+        {
+            <div class="sg-form">
+                <p>For @Title(_edit).</p>
+                <div>
+                    <FluentTextInput @bind-Value="_patient" Label="Patient id" Immediate="true" data-testid="user-patient-id" />
+                    <p class="sg-help">The id of the Patient resource alone, for example 3f1c2a9e-0b7d-4c1e-9a55-2d6f8e4b1c70. Leave empty for no patient record.</p>
+                </div>
+                @if (_editError != null)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@_editError</FluentMessageBar>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Actions>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="Save" Disabled="@_saving" data-testid="user-patient-save">
+            @(_saving ? "Saving..." : "Save")
+        </FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CloseEdit" Disabled="@_saving">Cancel</FluentButton>
+    </Actions>
+</ModalDialog>
+
+@code {
+    private List<AuthUser> _users = [];
+    private bool _loading = true;
+    private string _search = string.Empty;
+    private string? _error;
+
+    // The user whose patient record is being edited, and what is typed: the list keeps what the database has
+    // until the save works.
+    private AuthUser? _edit;
+    private string? _patient;
+    private string? _editError;
+    private bool _saving;
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task Load()
+    {
+        try
+        {
+            _users = await Data.GetUsers();
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void Edit(AuthUser user)
+    {
+        _editError = null;
+        _patient = user.Patient;
+        _edit = user;
+    }
+
+    private void CloseEdit()
+    {
+        if (!_saving)
+        {
+            _edit = null;
+            _editError = null;
+        }
+    }
+
+    private async Task Save()
+    {
+        if (_edit == null)
+        {
+            return;
+        }
+
+        _editError = AuthUser.ValidatePatient(_patient);
+        if (_editError != null)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Data.SetUserPatient(_edit.Id, AuthUser.NormalizePatient(_patient));
+            _edit = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            _editError = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string Title(AuthUser user) => user.Name ?? user.UserName ?? user.Id;
+
+    private static string SignsInWith(AuthUser user) => (user.HasPassword, user.ExternalLogins) switch
+    {
+        (true, 0) => "a password",
+        (true, _) => "a password or another provider",
+        (false, 0) => "nothing: no password and no other provider",
+        (false, _) => "another provider"
+    };
+
+    private bool Matches(AuthUser user) =>
+        string.IsNullOrWhiteSpace(_search)
+        || Contains(user.UserName) || Contains(user.Name) || Contains(user.Email) || Contains(user.Id) || Contains(user.Patient);
+
+    private bool Contains(string? value) => value?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+}

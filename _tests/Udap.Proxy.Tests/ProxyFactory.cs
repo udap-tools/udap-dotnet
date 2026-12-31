@@ -100,16 +100,36 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
     private async Task<HttpRequestMessage> ForwardAsync(
         WebApplicationFactory<TEntryPoint> proxy, HttpRequestMessage request)
     {
-        using var client = proxy.CreateClient();
+        var (response, received) = await ExchangeAsync(proxy, request);
+        using var _ = response;
 
-        _backend.Received = null;
-        using var response = await client.SendAsync(request);
-
-        return _backend.Received
+        return received
                ?? throw new InvalidOperationException($"The backend was not called; the proxy answered {response.StatusCode}.");
     }
 
+    /// <summary>
+    /// Sends a request the proxy may refuse. Returns its answer, and the request the backend received, or null
+    /// when the proxy did not call the backend.
+    /// </summary>
+    public Task<(HttpResponseMessage Response, HttpRequestMessage? Received)> ExchangeAsync(HttpRequestMessage request) =>
+        ExchangeAsync(this, request);
+
+    private async Task<(HttpResponseMessage Response, HttpRequestMessage? Received)> ExchangeAsync(
+        WebApplicationFactory<TEntryPoint> proxy, HttpRequestMessage request)
+    {
+        using var client = proxy.CreateClient();
+
+        _backend.Received = null;
+        var response = await client.SendAsync(request);
+
+        return (response, _backend.Received);
+    }
+
     public static string CreateToken(params string[] scopes) => CreateToken(SigningKey, scopes);
+
+    /// <summary>A token the authorization server issued for one patient.</summary>
+    public static string CreatePatientToken(string patient, params string[] scopes) =>
+        CreateToken(SigningKey, scopes, new Claim("patient", patient));
 
     /// <summary>A well-formed token the proxy has no reason to believe.</summary>
     public static string CreateForgedToken(params string[] scopes) => CreateToken(UntrustedKey, scopes);
@@ -145,11 +165,11 @@ public abstract class ProxyFactory<TEntryPoint> : WebApplicationFactory<TEntryPo
 
     private static SymmetricSecurityKey Key(string value) => new(Encoding.UTF8.GetBytes(value));
 
-    private static string CreateToken(SecurityKey key, string[] scopes) =>
+    private static string CreateToken(SecurityKey key, string[] scopes, params Claim[] otherClaims) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
-            Subject = new ClaimsIdentity(scopes.Select(scope => new Claim("scope", scope))),
+            Subject = new ClaimsIdentity([.. scopes.Select(scope => new Claim("scope", scope)), .. otherClaims]),
             Expires = DateTime.UtcNow.AddMinutes(5),
             SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256)
         });

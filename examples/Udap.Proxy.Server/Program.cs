@@ -7,6 +7,7 @@
 // */
 #endregion
 
+using Microsoft.AspNetCore.Authorization;
 using Duende.IdentityModel;
 using Firely.Fhir.Packages;
 using Hl7.Fhir.Model;
@@ -451,8 +452,31 @@ void SetProxyHeaders(RequestTransformContext requestTransformContext)
         return;
     }
 
-    BackendAuthorizationHeaders.Set(
-        requestTransformContext.ProxyRequest,
-        principal.FindAll("scope").Select(c => c.Value),
-        principal.FindFirst("iss")?.Value);
+    // The patient comes from the validated token alone. The authorization server chose it when the user
+    // signed in; a patient the caller names in a header never gets this far.
+    if (BackendAuthorizationHeaders.TrySet(
+            requestTransformContext.ProxyRequest,
+            principal.FindAll("scope").Select(c => c.Value),
+            principal.FindFirst("iss")?.Value,
+            principal.FindFirst("patient")?.Value))
+    {
+        return;
+    }
+
+    // A route anyone may call (the capability statement) is not refused over a token it never asked for.
+    // It goes on with the token's scopes and no patient, as before.
+    if (requestTransformContext.HttpContext.GetEndpoint()?.Metadata.GetMetadata<IAuthorizeData>() == null)
+    {
+        BackendAuthorizationHeaders.Set(
+            requestTransformContext.ProxyRequest,
+            principal.FindAll("scope").Select(c => c.Value),
+            principal.FindFirst("iss")?.Value);
+        return;
+    }
+
+    // A response set by a request transform stops YARP from forwarding the request.
+    var response = requestTransformContext.HttpContext.Response;
+    response.StatusCode = StatusCodes.Status403Forbidden;
+    response.Headers.WWWAuthenticate =
+        "Bearer error=\"insufficient_scope\", error_description=\"The access token has a patient scope and names no patient\"";
 }

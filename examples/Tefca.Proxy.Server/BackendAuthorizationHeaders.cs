@@ -27,6 +27,7 @@ public static class BackendAuthorizationHeaders
 {
     public const string Scope = "X-Authorization-Scope";
     public const string Issuer = "X-Authorization-Issuer";
+    public const string Patient = "X-Authorization-Patient";
 
     // Makes the store run another method than the one the proxy authorized.
     private const string MethodOverride = "X-HTTP-Method-Override";
@@ -59,6 +60,47 @@ public static class BackendAuthorizationHeaders
         {
             proxyRequest.Headers.Remove(name);
         }
+    }
+
+    /// <summary>
+    /// True when a scope grants access to one patient's data (SMART <c>patient/</c> scopes). The store can
+    /// only honor such a scope when it is told which patient.
+    /// </summary>
+    public static bool NeedsPatient(IEnumerable<string> scopes) =>
+        scopes.Any(scope => scope.StartsWith("patient/", StringComparison.Ordinal));
+
+    /// <summary>
+    /// True for a FHIR logical id: letters, digits, '-' and '.', 1 to 64 characters.
+    /// </summary>
+    public static bool IsFhirId(string? value) =>
+        value is { Length: >= 1 and <= 64 } &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.');
+
+    /// <summary>
+    /// Passes the access token's scopes and issuer to the store, the Google Cloud way, and the patient the
+    /// authorization server put in the token. Only pass a patient read from a validated token.
+    /// </summary>
+    /// <returns>
+    /// False when the scopes need a patient and the token names none, or names something that is not a FHIR id.
+    /// Nothing is set then, and the request must not be forwarded.
+    /// </returns>
+    public static bool TrySet(HttpRequestMessage proxyRequest, IEnumerable<string> scopes, string? issuer, string? patient)
+    {
+        var scopeList = scopes as IReadOnlyCollection<string> ?? scopes.ToList();
+
+        if (patient == null ? NeedsPatient(scopeList) : !IsFhirId(patient))
+        {
+            return false;
+        }
+
+        Set(proxyRequest, scopeList, issuer);
+
+        if (patient != null)
+        {
+            proxyRequest.Headers.Add(Patient, patient);
+        }
+
+        return true;
     }
 
     /// <summary>

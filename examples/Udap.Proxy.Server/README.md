@@ -28,6 +28,12 @@ The proxy calls the FHIR server with its own credential, so it forwards only the
 
 Google's system query parameters are removed as well: every name that starts with `$`, and `access_token`, `alt`, `callback`, `fields`, `key`, `oauth_token`, `prettyPrint`, `quotaUser`, `uploadType` and `upload_protocol`. FHIR search parameters pass through.
 
+### Which Patient a Token Is For
+
+The proxy tells the FHIR server which patient a token is for (`X-Authorization-Patient`), and takes it from one place only: the `patient` claim of the validated access token. The authorization server puts it there when the user signs in ([SMART App Launch context](https://hl7.org/fhir/smart-app-launch/scopes-and-launch-context.html)); the client app never chooses it.
+
+A token with a `patient/` scope and no `patient` claim is answered with `403` and is not forwarded: without a patient, the FHIR server could not hold the scope to one person's data.
+
 ### Transforms
 
 URLs in FHIR resources (e.g., paging links) must be transformed from backend URLs to proxy-facing URLs.

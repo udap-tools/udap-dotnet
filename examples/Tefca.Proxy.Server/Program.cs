@@ -7,7 +7,6 @@
 // */
 #endregion
 
-using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Text;
 using Google.Apis.Auth.OAuth2;
@@ -21,7 +20,6 @@ using Serilog.Templates.Themes;
 using Tefca.Proxy.Server;
 using Udap.Common;
 using Udap.Smart.Model;
-using Udap.Util.Extensions;
 using Yarp.ReverseProxy.Transforms;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -89,6 +87,13 @@ builder.Services.AddReverseProxy()
     })
     .AddTransforms(builderContext =>
     {
+        // Every route, before any transform that sets one of these headers.
+        builderContext.AddRequestTransform(context =>
+        {
+            BackendAuthorizationHeaders.RemoveCallerSupplied(context.ProxyRequest);
+            return ValueTask.CompletedTask;
+        });
+
         // Conditionally add a transform for routes that require auth.
         if (builderContext.Route.Metadata != null &&
             (builderContext.Route.Metadata.ContainsKey("GCPKeyResolve") || builderContext.Route.Metadata.ContainsKey("AccessToken")))
@@ -278,42 +283,19 @@ async Task<byte[]?> GetFhirMetadata(ResponseTransformContext responseTransformCo
 
 void SetProxyHeaders(RequestTransformContext requestTransformContext)
 {
-    if (requestTransformContext.HttpContext.Request.Headers.Authorization.Count == 0)
+    // The validated principal, never the raw Authorization header: routes without a policy also reach this
+    // code, with a token that failed validation.
+    var principal = requestTransformContext.HttpContext.User;
+
+    if (principal.Identity is not { IsAuthenticated: true })
     {
         return;
     }
 
-    var bearerToken = requestTransformContext.HttpContext.Request.Headers.Authorization.First();
-    
-    if (bearerToken == null)
-    {
-        return;
-    }
-
-    foreach (var requestHeader in requestTransformContext.HttpContext.Request.Headers)
-    {
-        Console.WriteLine(requestHeader.Value);
-    }
-
-    var tokenHandler = new JwtSecurityTokenHandler();
-    var jsonToken = tokenHandler.ReadJwtToken(requestTransformContext.HttpContext.Request.Headers.Authorization.First()?.Replace("Bearer", "").Trim());
-    var scopes = jsonToken.Claims.Where(c => c.Type == "scope");
-    var iss = jsonToken.Claims.Where(c => c.Type == "iss");
-    // var sub = jsonToken.Claims.Where(c => c.Type == "sub"); // figure out what subject should be for GCP
-
-
-    // Never let the requester set this header.
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Scope");
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Issuer");
- 
-    // Google Cloud way of passing scopes to the Fhir Server
-    var spaceSeparatedString = scopes.Select(s => s.Value)
-        .Where(s => s != "udap") //gcp doesn't know udap  Need better filter to block unknown scopes
-        .ToSpaceSeparatedString();
-    
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Scope", spaceSeparatedString);
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Issuer", iss.SingleOrDefault()?.Value);
-    // context.ProxyRequest.Headers.Add("X-Authorization-Subject", sub.SingleOrDefault().Value);
+    BackendAuthorizationHeaders.Set(
+        requestTransformContext.ProxyRequest,
+        principal.FindAll("scope").Select(c => c.Value),
+        principal.FindFirst("iss")?.Value);
 }
 
 // A valid FHIR id: characters other than A-Z, a-z, 0-9, '-' and '.' become '-', at most 64 characters.

@@ -19,7 +19,6 @@ using mTLS.Proxy.Server;
 using Serilog;
 using Serilog.Templates;
 using Serilog.Templates.Themes;
-using Udap.Util.Extensions;
 using Yarp.ReverseProxy.Transforms;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -108,6 +107,13 @@ builder.Services.AddReverseProxy()
     })
     .AddTransforms(builderContext =>
     {
+        // Every route, before any transform that sets one of these headers.
+        builderContext.AddRequestTransform(context =>
+        {
+            BackendAuthorizationHeaders.RemoveCallerSupplied(context.ProxyRequest);
+            return ValueTask.CompletedTask;
+        });
+
         // Conditionally add a transform for routes that require auth.
         if (builderContext.Route.Metadata != null &&
             (builderContext.Route.Metadata.ContainsKey("GCPKeyResolve") || builderContext.Route.Metadata.ContainsKey("AccessToken")))
@@ -255,17 +261,9 @@ void SetProxyHeaders(RequestTransformContext requestTransformContext)
     var iss = jsonToken.Claims.Where(c => c.Type == "iss");
     // var sub = jsonToken.Claims.Where(c => c.Type == "sub"); // figure out what subject should be for GCP
 
-
-    // Never let the requester set this header.
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Scope");
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Issuer");
-
-    // Google Cloud way of passing scopes to the Fhir Server
-    var spaceSeparatedString = scopes.Select(s => s.Value)
-        .Where(s => s != "udap") //gcp doesn't know udap  Need better filter to block unknown scopes
-        .ToSpaceSeparatedString();
-
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Scope", spaceSeparatedString);
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Issuer", iss.SingleOrDefault()?.Value);
+    BackendAuthorizationHeaders.Set(
+        requestTransformContext.ProxyRequest,
+        scopes.Select(s => s.Value),
+        iss.SingleOrDefault()?.Value);
     // context.ProxyRequest.Headers.Add("X-Authorization-Subject", sub.SingleOrDefault().Value);
 }

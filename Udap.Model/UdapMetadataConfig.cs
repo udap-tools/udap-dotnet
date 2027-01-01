@@ -50,6 +50,14 @@ public class UdapMetadataConfig
     public HashSet<string>? ScopesSupported { get; set; }
 
     /// <summary>
+    /// When true, the <c>x5c</c> header of this community's signed metadata carries the signing certificate followed by
+    /// the intermediate that issued it, as TEFCA's SOP: Facilitated FHIR Implementation section 6.1 requires of every
+    /// JWT in a UDAP flow. The default is false: the header carries the signing certificate alone. The intermediate
+    /// comes from the certificate store, which reads it from the PKCS#12 file or the community's Intermediates.
+    /// </summary>
+    public bool IncludeIssuingIntermediateInX5c { get; set; }
+
+    /// <summary>
     /// See <a href="http://hl7.org/fhir/us/udap-security/discovery.html#signed-metadata-elements">Signed metadata elements</a>
     /// Signed Metadata JWT claims
     /// </summary>

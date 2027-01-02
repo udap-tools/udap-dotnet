@@ -20,6 +20,10 @@ The proxy has anonymous routes and UDAP secured routes. To access FHIR resources
 
 In this proxy scenario your FHIR server is secured by a standard bearer access token. The code implements a GCP ADC technique based on a GCP service account. There is also a simple AccessToken technique — set `ReverseProxy:Routes:Metadata:AccessToken` to the name of an environment variable supplying your access token. Or write your own.
 
+### What a Caller Can Send to the FHIR Server
+
+Only an allow-list of request headers, and no Google system query parameters. `BackendRequest:AlsoAllowedHeaders` in configuration extends the list. See the [UDAP Proxy Server](../Udap.Proxy.Server/README.md#what-a-caller-can-send-to-the-fhir-server), which works the same way.
+
 ### Transforms
 
 URLs in FHIR resources (e.g., paging links) are transformed from backend URLs to proxy-facing URLs.

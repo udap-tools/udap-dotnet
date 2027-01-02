@@ -35,10 +35,12 @@
   
   <ItemGroup Condition="'$(GCPDeploy)' == 'true'">
     <PackageReference Include="Udap.Server" Version="0.9.*" />
+    <PackageReference Include="Udap.UI.AspNetIdentity" Version="0.9.*" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(GCPDeploy)' == '' OR '$(GCPDeploy)' != 'true' ">
     <ProjectReference Include="../../Udap.Server/Udap.Server.csproj" />
+    <ProjectReference Include="../../Udap.UI.AspNetIdentity/Udap.UI.AspNetIdentity.csproj" />
   </ItemGroup>
 
   <!-- The pages, layout and look. This project is their web host: it adds the access rule and reads the

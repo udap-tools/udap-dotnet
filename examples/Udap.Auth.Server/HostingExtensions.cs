@@ -401,6 +401,7 @@ internal static class HostingExtensions
         app.MapVersion();
 
         app.Services.SeedUdapTestUsersAsync(TestUsers.Users, createTablesIfMissing: app.Configuration.GetValue("provider", "Pgsql") == "Sqlite").GetAwaiter().GetResult();
+        app.Services.SeedPatientLinksAsync(app.Configuration).GetAwaiter().GetResult();
 
         return app;
     }

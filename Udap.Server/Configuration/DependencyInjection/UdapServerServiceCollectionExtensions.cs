@@ -8,6 +8,7 @@
 #endregion
 
 using Duende.IdentityServer.ResponseHandling;
+using Duende.IdentityServer.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Udap.Client;
@@ -19,6 +20,7 @@ using Udap.Server.Configuration;
 using Udap.Server.Configuration.DependencyInjection;
 using Udap.Server.ResponseHandling;
 using Udap.Server.Security.Authentication.TieredOAuth;
+using Udap.Server.Smart;
 using Udap.Server.Storage.DbContexts;
 using Udap.Server.Storage.Mappers;
 using Udap.Server.Storage.Options;
@@ -111,6 +113,13 @@ public static class UdapServerServiceCollectionExtensions
         // so concurrent Tiered OAuth challenges must never share an instance.
         builder.Services.TryAddTransient<UdapClientDiscoveryValidator>();
         builder.Services.AddTransient<ITokenResponseGenerator, UdapTokenResponseGenerator>();
+
+        // SMART launch context: the patient of a user's authorization goes in the access token and the token
+        // response. TryAdd, so a host's own registrations win; the claims service only takes effect when
+        // this runs before AddIdentityServer, which adds its default with TryAdd.
+        builder.Services.TryAddTransient<IPatientContextResolver, UserClaimPatientContextResolver>();
+        builder.Services.TryAddScoped<IPatientContextService, PatientContextService>();
+        builder.Services.TryAddTransient<IClaimsService, PatientContextClaimsService>();
 
         // Singleton because the Tiered OAuth handler's options are, but it reads the database on
         // every Resolve, so anchor and community changes apply without a restart.

@@ -50,6 +50,15 @@ public interface IAuthAdminData
     Task<TrustedIdentityService> Save(TrustedIdentityService service, CancellationToken token = default);
     Task<bool> DeleteTrustedIdentityService(int id, CancellationToken token = default);
 
+    /// <summary>The people who sign in at the authorization server, each with the patient record it is tied to.</summary>
+    Task<List<AuthUser>> GetUsers(CancellationToken token = default);
+
+    /// <summary>
+    /// Ties the user to one patient record, replacing any other, or to none when <paramref name="patient"/>
+    /// is null or empty.
+    /// </summary>
+    Task SetUserPatient(string userId, string? patient, CancellationToken token = default);
+
     /// <summary>
     /// The signing keys an identity service publishes, read the way the authorization server will. Never
     /// throws for a service that does not answer: the reason is in <see cref="IdentityServiceKeys.Error"/>.

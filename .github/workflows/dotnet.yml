@@ -67,6 +67,8 @@ jobs:
       run: dotnet test -c Release _tests/Udap.Auth.Server.Admin.Tests/Udap.Auth.Server.Admin.Tests.csproj --no-build --verbosity normal
     - name: Test Udap.Idp.Admin.Tests
       run: dotnet test -c Release _tests/Udap.Idp.Admin.Tests/Udap.Idp.Admin.Tests.csproj --no-build --verbosity normal
+    - name: Test Udap.Proxy.Tests
+      run: dotnet test -c Release _tests/Udap.Proxy.Tests/Udap.Proxy.Tests.csproj --no-build --verbosity normal
 
   pack:
     name: Pack, validate and SBOM

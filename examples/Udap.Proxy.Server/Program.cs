@@ -31,7 +31,6 @@ using Udap.Proxy.Server.IDIPatientMatch;
 using Udap.Metadata.Server.Security;
 using Udap.Proxy.Server.Services;
 using Udap.Smart.Model;
-using Udap.Util.Extensions;
 using Yarp.ReverseProxy.Transforms;
 using ZiggyCreatures.Caching.Fusion;
 using Constants = Udap.Common.Constants;
@@ -152,12 +151,8 @@ builder.Services.AddReverseProxy()
     })
     .AddTransforms(builderContext =>
     {
-        // Always forward encoding headers for all routes
-        builderContext.AddRequestTransform(context =>
-        {
-            ForwardEncodingHeaders(context.HttpContext, context.ProxyRequest);
-            return ValueTask.CompletedTask;
-        });
+        // Every route, before any transform that sets a header.
+        BackendRequestFilter.AddTo(builderContext, builder.Configuration);
 
         builderContext.AddRequestTransform(async context =>
         {
@@ -166,7 +161,7 @@ builder.Services.AddReverseProxy()
                 context.HttpContext.RequestServices.GetRequiredService<ILogger<AccessTokenService>>(),
                 cancellationToken: context.HttpContext.RequestAborted);
             context.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-            SetProxyHeaders(context);
+            BackendAuthorizationHeaders.TrySetFromToken(context.ProxyRequest, context.HttpContext, context.HttpContext.User);
         });
 
         builderContext.AddResponseTransform(async responseContext =>
@@ -445,45 +440,4 @@ async Task<byte[]?> GetFhirMetadata(ResponseTransformContext responseTransformCo
     }
 
     return null;
-}
-
-void SetProxyHeaders(RequestTransformContext requestTransformContext)
-{
-    var principal = requestTransformContext.HttpContext.User;
-
-    if (principal.Identity is not { IsAuthenticated: true })
-    {
-        return;
-    }
-
-    // Never let the requester set this header.
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Scope");
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Issuer");
-
-    var scopes = principal.FindAll("scope");
-    var iss = principal.FindFirst("iss");
-
-    // Google Cloud way of passing scopes to the Fhir Server
-    var spaceSeparatedString = scopes.Select(s => s.Value)
-        .Where(s => s != "udap") //gcp doesn't know udap  Need better filter to block unknown scopes
-        .ToSpaceSeparatedString();
-
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Scope", spaceSeparatedString);
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Issuer", iss?.Value);
-}
-
-void ForwardEncodingHeaders(HttpContext httpContext, HttpRequestMessage proxyRequest)
-{
-    // Forward Accept-Encoding from client to backend
-    if (httpContext.Request.Headers.TryGetValue("Accept-Encoding", out var encodings))
-    {
-        proxyRequest.Headers.Remove("Accept-Encoding");
-        proxyRequest.Headers.Add("Accept-Encoding", encodings.ToArray());
-    }
-    // Forward Content-Encoding if present
-    if (httpContext.Request.Headers.TryGetValue("Content-Encoding", out var contentEncodings))
-    {
-        proxyRequest.Headers.Remove("Content-Encoding");
-        proxyRequest.Headers.Add("Content-Encoding", contentEncodings.ToArray());
-    }
 }

@@ -7,19 +7,21 @@
 // */
 #endregion
 
-using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Google.Apis.Auth.OAuth2;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Certificate;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.Extensions.Primitives;
+using Microsoft.IdentityModel.Tokens;
 using mTLS.Proxy.Server;
 using Serilog;
 using Serilog.Templates;
 using Serilog.Templates.Themes;
-using Udap.Util.Extensions;
 using Yarp.ReverseProxy.Transforms;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -98,6 +100,19 @@ if (builder.Configuration["BehindLoadBalancer"] == null)
         });
 }
 
+// The client certificate decides who may connect. A bearer token is validated apart from it and only tells the FHIR
+// store what to limit the request to. Without Jwt:Authority no token can be validated, and each one is refused.
+builder.Services.AddAuthentication()
+    .AddJwtBearer(options =>
+    {
+        options.Authority = builder.Configuration["Jwt:Authority"];
+        options.RequireHttpsMetadata = bool.Parse(builder.Configuration["Jwt:RequireHttpsMetadata"] ?? "true");
+
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateAudience = false
+        };
+    });
 
 builder.Services.AddReverseProxy()
     .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
@@ -108,6 +123,9 @@ builder.Services.AddReverseProxy()
     })
     .AddTransforms(builderContext =>
     {
+        // Every route, before any transform that sets a header.
+        BackendRequestFilter.AddTo(builderContext, builder.Configuration);
+
         // Conditionally add a transform for routes that require auth.
         if (builderContext.Route.Metadata != null &&
             (builderContext.Route.Metadata.ContainsKey("GCPKeyResolve") || builderContext.Route.Metadata.ContainsKey("AccessToken")))
@@ -117,7 +135,7 @@ builder.Services.AddReverseProxy()
                 var resolveAccessToken = await ResolveAccessToken(builderContext.Route.Metadata);
                 context.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolveAccessToken);
 
-                SetProxyHeaders(context);
+                await SetProxyHeaders(context);
             });
         }
 
@@ -132,7 +150,7 @@ builder.Services.AddReverseProxy()
                     string accessToken = await googleCredentials.UnderlyingCredential.GetAccessTokenForRequestAsync();
                     context.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-                    SetProxyHeaders(context);
+                    await SetProxyHeaders(context);
                 });
             }
         }
@@ -230,42 +248,26 @@ async Task<string?> ResolveAccessToken(IReadOnlyDictionary<string, string> metad
     }
 }
 
-void SetProxyHeaders(RequestTransformContext requestTransformContext)
+async Task SetProxyHeaders(RequestTransformContext requestTransformContext)
 {
-    if (requestTransformContext.HttpContext.Request.Headers.Authorization.Count == 0)
+    var httpContext = requestTransformContext.HttpContext;
+
+    // No token: the client certificate alone authorized the request, and the store is given no scopes.
+    if (StringValues.IsNullOrEmpty(httpContext.Request.Headers.Authorization))
     {
         return;
     }
 
-    var bearerToken = requestTransformContext.HttpContext.Request.Headers.Authorization.First();
+    // Asked for by name. HttpContext.User is the client certificate, which says nothing about scopes.
+    var token = await httpContext.AuthenticateAsync(JwtBearerDefaults.AuthenticationScheme);
 
-    if (bearerToken == null)
+    if (!token.Succeeded)
     {
+        // Answered 401, which stops YARP from forwarding the request. Forwarding it without the token's scopes
+        // would give a caller with an expired token more than the token ever allowed.
+        await httpContext.ChallengeAsync(JwtBearerDefaults.AuthenticationScheme);
         return;
     }
 
-    foreach (var requestHeader in requestTransformContext.HttpContext.Request.Headers)
-    {
-        Console.WriteLine(requestHeader.Value);
-    }
-
-    var tokenHandler = new JwtSecurityTokenHandler();
-    var jsonToken = tokenHandler.ReadJwtToken(requestTransformContext.HttpContext.Request.Headers.Authorization.First()?.Replace("Bearer", "").Trim());
-    var scopes = jsonToken.Claims.Where(c => c.Type == "scope");
-    var iss = jsonToken.Claims.Where(c => c.Type == "iss");
-    // var sub = jsonToken.Claims.Where(c => c.Type == "sub"); // figure out what subject should be for GCP
-
-
-    // Never let the requester set this header.
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Scope");
-    requestTransformContext.ProxyRequest.Headers.Remove("X-Authorization-Issuer");
-
-    // Google Cloud way of passing scopes to the Fhir Server
-    var spaceSeparatedString = scopes.Select(s => s.Value)
-        .Where(s => s != "udap") //gcp doesn't know udap  Need better filter to block unknown scopes
-        .ToSpaceSeparatedString();
-
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Scope", spaceSeparatedString);
-    requestTransformContext.ProxyRequest.Headers.Add("X-Authorization-Issuer", iss.SingleOrDefault()?.Value);
-    // context.ProxyRequest.Headers.Add("X-Authorization-Subject", sub.SingleOrDefault().Value);
+    BackendAuthorizationHeaders.TrySetFromToken(requestTransformContext.ProxyRequest, httpContext, token.Principal);
 }

@@ -24,8 +24,11 @@ public static class AuthAdminUI
     /// </summary>
     public const string AccentColor = "#3d35b8";
 
-    /// <summary>The largest certificate file a page reads.</summary>
-    public const long MaxCertificateBytes = 1024 * 10;
+    /// <summary>
+    /// The largest certificate file a page reads. An ML-DSA-87 certificate is about 7.5 KB as DER and over 10 KB
+    /// as PEM, where an RSA or ECDSA one is 1 to 2 KB, so the limit leaves room for the post-quantum ones.
+    /// </summary>
+    public const long MaxCertificateBytes = 1024 * 32;
 
     /// <summary>
     /// What the pages need besides the host's own <see cref="IAuthAdminData"/> and <see cref="ICurrentAdmin"/>.

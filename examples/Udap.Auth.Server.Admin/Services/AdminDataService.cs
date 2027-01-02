@@ -7,6 +7,7 @@
 // */
 #endregion
 
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Udap.Auth.Server.Admin.Mappers;
 using Udap.Auth.Server.Admin.Services.DataBase;
@@ -15,6 +16,8 @@ using Udap.Auth.Server.Admin.UI.ViewModel;
 using Udap.Server.Storage;
 using Udap.Server.Storage.DbContexts;
 using Udap.Server.Storage.Mappers;
+using Udap.Server.Smart;
+using Udap.UI.AspNetIdentity;
 
 namespace Udap.Auth.Server.Admin.Services
 {
@@ -24,6 +27,8 @@ namespace Udap.Auth.Server.Admin.Services
     /// </summary>
     public class AdminDataService : IAuthAdminData
     {
+        private const string NameClaim = "name";
+
         private readonly IServiceScopeFactory _scopeFactory;
 
         public AdminDataService(IServiceScopeFactory scopeFactory)
@@ -317,6 +322,103 @@ namespace Udap.Auth.Server.Admin.Services
                 await db.SaveChangesAsync(token);
 
                 return true;
+            });
+
+        /// <summary>
+        /// The users with the patient record each is tied to: the user's <c>patient</c> claim.
+        /// </summary>
+        public Task<List<AuthUser>> GetUsers(CancellationToken token = default) =>
+            Run<UdapIdentityDbContext, List<AuthUser>>(async db =>
+            {
+                var users = await db.Users
+                    .AsNoTracking()
+                    .OrderBy(u => u.UserName)
+                    .Select(u => new AuthUser
+                    {
+                        Id = u.Id,
+                        UserName = u.UserName,
+                        Email = u.Email,
+                        HasPassword = u.PasswordHash != null
+                    })
+                    .ToListAsync(token);
+
+                var claims = await db.UserClaims
+                    .AsNoTracking()
+                    .Where(c => c.ClaimType == NameClaim || c.ClaimType == SmartLaunchContext.Patient)
+                    .Select(c => new { c.UserId, c.ClaimType, c.ClaimValue })
+                    .ToListAsync(token);
+
+                var logins = await db.UserLogins
+                    .AsNoTracking()
+                    .GroupBy(l => l.UserId)
+                    .Select(g => new { UserId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(g => g.UserId, g => g.Count, token);
+
+                var claimsByUser = claims.ToLookup(c => c.UserId);
+
+                foreach (var user in users)
+                {
+                    foreach (var claim in claimsByUser[user.Id])
+                    {
+                        if (claim.ClaimType == NameClaim)
+                        {
+                            user.Name ??= claim.ClaimValue;
+                        }
+                        else
+                        {
+                            user.Patient ??= claim.ClaimValue;
+                        }
+                    }
+
+                    user.ExternalLogins = logins.GetValueOrDefault(user.Id);
+                }
+
+                return users;
+            });
+
+        /// <summary>
+        /// Ties the user to one patient record, or to none. Every <c>patient</c> claim the user has is replaced,
+        /// so a user never ends up with two. Throws <see cref="InvalidOperationException"/> with a message for
+        /// the administrator when the id is not a FHIR id or the user is gone.
+        /// </summary>
+        public Task SetUserPatient(string userId, string? patient, CancellationToken token = default) =>
+            Run<UdapIdentityDbContext>(async db =>
+            {
+                patient = AuthUser.NormalizePatient(patient);
+
+                if (patient != null && !SmartLaunchContext.IsFhirId(patient))
+                {
+                    throw new InvalidOperationException(
+                        AuthUser.ValidatePatient(patient) ?? "That is not a Patient id.");
+                }
+
+                if (!await db.Users.AnyAsync(u => u.Id == userId, token))
+                {
+                    throw new InvalidOperationException("That user no longer exists.");
+                }
+
+                var existing = await db.UserClaims
+                    .Where(c => c.UserId == userId && c.ClaimType == SmartLaunchContext.Patient)
+                    .ToListAsync(token);
+
+                if (patient != null && existing.Count == 1 && existing[0].ClaimValue == patient)
+                {
+                    return;
+                }
+
+                db.UserClaims.RemoveRange(existing);
+
+                if (patient != null)
+                {
+                    db.UserClaims.Add(new IdentityUserClaim<string>
+                    {
+                        UserId = userId,
+                        ClaimType = SmartLaunchContext.Patient,
+                        ClaimValue = patient
+                    });
+                }
+
+                await db.SaveChangesAsync(token);
             });
 
         public Task<About> GetAbout(CancellationToken token = default) =>

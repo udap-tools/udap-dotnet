@@ -425,7 +425,10 @@ public class TieredOauthTests
     {
         BuildUdapAuthorizationServer();
         BuildUdapIdentityProvider1();
-        
+
+        // The IdP ties its user to a patient of its own FHIR store, and says so in the ID token.
+        _mockIdPPipeline.Users.Single().Claims.Add(new Claim("patient", "upstream-patient"));
+        _mockIdPPipeline.IdentityScopes.Single(scope => scope.Name == "openid").UserClaims.Add("patient");
 
         // Register client with auth server
         var resultDocument = await RegisterClientWithAuthServer();
@@ -622,6 +625,11 @@ public class TieredOauthTests
             TieredOAuthAuthenticationDefaults.ExternalProviderKey(TieredOAuthAuthenticationDefaults.AuthenticationScheme, _mockIdPPipeline.IdToken.Issuer),
             provisioned.ProviderName);
         Assert.Equal(_mockIdPPipeline.IdToken.Subject, provisioned.ProviderSubjectId);
+
+        // The upstream IdP does not choose the patient here.
+        Assert.Contains(_mockIdPPipeline.IdToken.Claims, c => c is { Type: "patient", Value: "upstream-patient" });
+        Assert.NotEmpty(provisioned.Claims);
+        Assert.DoesNotContain(provisioned.Claims, c => c.Type == "patient");
 
         // Run the authServer  https://server/connect/authorize/callback 
         _mockAuthorServerPipeline.BrowserClient.AllowAutoRedirect = false;

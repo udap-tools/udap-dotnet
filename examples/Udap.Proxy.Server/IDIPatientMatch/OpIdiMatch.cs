@@ -81,13 +81,19 @@ public class OpIdiMatch : IFhirOperation
             
             var query = BuildSearchQuery(patient);
             var searchUrl = $"{_backendUrl}/Patient?{query}";
-            _logger.LogDebug(searchUrl);
 
             var resolveAccessToken = await _accessTokenService.ResolveAccessTokenAsync(
                 context.HttpContext.RequestServices.GetRequiredService<ILogger<OpIdiMatch>>(),
                 cancellationToken: cancellationToken);
             var request = new HttpRequestMessage(HttpMethod.Get, searchUrl);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolveAccessToken);
+
+            if (!BackendAuthorizationHeaders.TrySetFromToken(request, context.HttpContext, context.HttpContext.User))
+            {
+                return OperationOutcome.ForMessage(
+                    "The access token has a patient scope and names no patient.", OperationOutcome.IssueType.Forbidden);
+            }
+
             var response = await _httpClient.SendAsync(request, cancellationToken);
             response.EnsureSuccessStatusCode();
 
@@ -106,7 +112,9 @@ public class OpIdiMatch : IFhirOperation
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "OpIdiMatch unknown error");
+            // Not the exception itself: its message can quote the patient data that could not be parsed.
+            _logger.LogError("{Operation} failed: {ExceptionType}, backend status {BackendStatus}",
+                Name, ex.GetType().Name, (ex as HttpRequestException)?.StatusCode);
             return new OperationOutcome
             {
                 Issue =

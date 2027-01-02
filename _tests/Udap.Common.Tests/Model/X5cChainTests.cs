@@ -7,16 +7,21 @@
 // */
 #endregion
 
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using NSubstitute;
+using Shouldly;
 using Udap.Common.Certificates;
 using Udap.Common.Metadata;
 using Udap.Model;
 using Udap.Model.Access;
 using Udap.Model.Registration;
 using Udap.Model.Statement;
+using IssuedCertificate = Udap.Common.Models.IssuedCertificate;
 
 namespace Udap.Common.Tests.Model;
 
@@ -189,6 +194,163 @@ public class X5cChainTests
         finally
         {
             File.Delete(leafOnlyPfx);
+        }
+    }
+
+    [Fact]
+    public async Task SignedMetadata_ByDefault_SendsLeafOnly()
+    {
+        using var pki = new MetadataPki();
+        var community = MetadataCommunity("udap://default");
+
+        var x5c = ReadX5c(await SignMetadata(community, [community], [pki.Issue(community.Community)]));
+
+        x5c.ShouldHaveSingleItem().Thumbprint.ShouldBe(pki.Leaf.Thumbprint);
+    }
+
+    [Fact]
+    public async Task SignedMetadata_WithIssuingIntermediate_SendsLeafThenIntermediate_AndValidates()
+    {
+        using var pki = new MetadataPki();
+        var community = MetadataCommunity("udap://tefca", includeIntermediate: true);
+
+        var jwt = await SignMetadata(community, [community], [pki.Issue(community.Community)]);
+        var x5c = ReadX5c(jwt);
+
+        // Two entries: the root the store also holds is not sent.
+        x5c.Select(c => c.Thumbprint).ShouldBe([pki.Leaf.Thumbprint, pki.Intermediate.Thumbprint]);
+        x5c[1].Subject.ShouldBe(x5c[0].Issuer);
+
+        var result = await new JsonWebTokenHandler().ValidateTokenAsync(jwt, new TokenValidationParameters
+        {
+            IssuerSigningKey = new X509SecurityKey(x5c[0]),
+            ValidIssuer = MetadataBaseUrl,
+            ValidateAudience = false
+        });
+        result.IsValid.ShouldBeTrue(result.Exception?.Message);
+    }
+
+    [Fact]
+    public async Task SignedMetadata_WithIssuingIntermediate_WhenNoneIsKnown_SendsLeafOnly_AndLogsWarning()
+    {
+        using var pki = new MetadataPki();
+        var community = MetadataCommunity("udap://tefca", includeIntermediate: true);
+        var logger = new ListLogger<UdapMetaDataBuilder<UdapMetadataOptions, UdapMetadata>>();
+
+        var jwt = await SignMetadata(community, [community], [new IssuedCertificate(pki.Leaf, community.Community)], logger);
+
+        ReadX5c(jwt).ShouldHaveSingleItem().Thumbprint.ShouldBe(pki.Leaf.Thumbprint);
+        logger.Entries.ShouldContain(e =>
+            e.Level == LogLevel.Warning && e.Message.Contains(community.Community) && e.Message.Contains(pki.Leaf.Thumbprint));
+    }
+
+    [Fact]
+    public async Task SignedMetadata_IssuingIntermediate_IsChosenPerCommunity()
+    {
+        using var pki = new MetadataPki();
+        var tefca = MetadataCommunity("udap://tefca", includeIntermediate: true);
+        var other = MetadataCommunity("udap://other");
+        UdapMetadataConfig[] communities = [tefca, other];
+        IssuedCertificate[] issued = [pki.Issue(tefca.Community), pki.Issue(other.Community)];
+
+        ReadX5c(await SignMetadata(tefca, communities, issued)).Count.ShouldBe(2);
+        ReadX5c(await SignMetadata(other, communities, issued)).Count.ShouldBe(1);
+    }
+
+    private const string MetadataBaseUrl = "https://x5c.test/fhir/r4";
+
+    private static UdapMetadataConfig MetadataCommunity(string name, bool includeIntermediate = false)
+    {
+        var config = new UdapMetadataConfig
+        {
+            Community = name,
+            SignedMetadataConfig = new SignedMetadataConfig
+            {
+                AuthorizationEndpoint = "https://x5c.test/connect/authorize",
+                TokenEndpoint = "https://x5c.test/connect/token",
+                RegistrationEndpoint = "https://x5c.test/connect/register",
+                RegistrationSigningAlgorithms = [UdapConstants.SupportedAlgorithm.RS256],
+                TokenSigningAlgorithms = [UdapConstants.SupportedAlgorithm.RS256]
+            }
+        };
+
+        // Set only when asked for, so the other tests cover the option's own default.
+        if (includeIntermediate)
+        {
+            config.IncludeIssuingIntermediateInX5c = true;
+        }
+
+        return config;
+    }
+
+    /// <summary>Signs the metadata of <paramref name="community"/> on a server with all of <paramref name="communities"/>.</summary>
+    private static async Task<string> SignMetadata(
+        UdapMetadataConfig community,
+        IEnumerable<UdapMetadataConfig> communities,
+        IEnumerable<IssuedCertificate> issued,
+        ILogger<UdapMetaDataBuilder<UdapMetadataOptions, UdapMetadata>>? logger = null)
+    {
+        var options = Substitute.For<IUdapMetadataOptionsProvider>();
+        options.Value.Returns(new UdapMetadataOptions { UdapMetadataConfigs = communities.ToList() });
+
+        var store = Substitute.For<IPrivateCertificateStore>();
+        store.Resolve(Arg.Any<CancellationToken>()).Returns(store);
+        store.IssuedCertificates.Returns(issued.ToList());
+
+        var builder = new UdapMetaDataBuilder<UdapMetadataOptions, UdapMetadata>(
+            options, store, logger ?? new ListLogger<UdapMetaDataBuilder<UdapMetadataOptions, UdapMetadata>>());
+
+        var metadata = await builder.SignMetaData(MetadataBaseUrl, community.Community);
+
+        return metadata.ShouldNotBeNull().SignedMetadata.ShouldNotBeNull();
+    }
+
+    /// <summary>In-memory root, intermediate and metadata signing certificate for <see cref="MetadataBaseUrl"/>.</summary>
+    private sealed class MetadataPki : IDisposable
+    {
+        private readonly X509Certificate2 _root;
+
+        public MetadataPki()
+        {
+            _root = Create("CN=x5c Root", null, new X509BasicConstraintsExtension(true, false, 0, true));
+            Intermediate = Create("CN=x5c Intermediate", _root, new X509BasicConstraintsExtension(true, false, 0, true));
+
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddUri(new Uri(MetadataBaseUrl));
+            Leaf = Create("CN=x5c Leaf", Intermediate, new X509BasicConstraintsExtension(false, false, 0, true), san.Build());
+        }
+
+        public X509Certificate2 Intermediate { get; }
+
+        public X509Certificate2 Leaf { get; }
+
+        /// <summary>The signing certificate as a store that also holds the intermediate and root presents it.</summary>
+        public IssuedCertificate Issue(string community) => new(Leaf, community, [_root, Intermediate]);
+
+        public void Dispose()
+        {
+            Leaf.Dispose();
+            Intermediate.Dispose();
+            _root.Dispose();
+        }
+
+        private static X509Certificate2 Create(string subject, X509Certificate2? issuer, params X509Extension[] extensions)
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+
+            foreach (var extension in extensions)
+            {
+                request.CertificateExtensions.Add(extension);
+            }
+
+            if (issuer == null)
+            {
+                return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            }
+
+            using var certificate = request.Create(issuer, issuer.NotBefore, issuer.NotAfter, RandomNumberGenerator.GetBytes(8));
+            return certificate.CopyWithPrivateKey(key);
         }
     }
 

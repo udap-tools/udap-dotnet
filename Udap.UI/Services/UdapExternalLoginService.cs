@@ -18,6 +18,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Udap.Client;
 using Udap.Server.Security.Authentication.TieredOAuth;
+using Udap.Server.Smart;
 using Udap.UI.Pages;
 
 namespace Udap.UI.Services;
@@ -153,6 +154,9 @@ public class UdapExternalLoginService : IUdapExternalLoginService
             // auto-provisioned. Remove the user id claim so it is not stored as an extra claim.
             var claims = externalUser.Claims.ToList();
             claims.Remove(userIdClaim);
+            // Which patient record a user is tied to is decided here, never by the upstream provider: a
+            // Patient id means something in one FHIR store only, and the provider's is not ours.
+            claims.RemoveAll(c => c.Type == SmartLaunchContext.Patient);
             user = await _users.AutoProvisionAsync(providerKey, providerUserId, claims, httpContext.RequestAborted);
         }
 

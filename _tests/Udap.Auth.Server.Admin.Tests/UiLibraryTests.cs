@@ -132,11 +132,25 @@ public class UiLibraryTests
         html.ShouldContain("Disabled");
     }
 
+    [Fact]
+    public async Task Users_ListWithThePatientRecordEachIsTiedTo()
+    {
+        var html = await Render<UiPages.Users>();
+
+        html.ShouldContain("Alice Newman");
+        html.ShouldContain("patient-alice-1");
+        html.ShouldContain("Patient set");
+        html.ShouldContain("No patient");
+        html.ShouldContain("Signs in with another provider");
+        html.ShouldContain("Set patient record");
+    }
+
     [Theory]
     [InlineData(typeof(UiPages.CommunityList))]
     [InlineData(typeof(UiPages.Clients))]
     [InlineData(typeof(UiPages.TieredClients))]
     [InlineData(typeof(UiPages.TrustedIdentityServices))]
+    [InlineData(typeof(UiPages.Users))]
     public async Task APageWhoseReadFails_SaysSo(Type page)
     {
         _data.Failure = "The server did not answer.";

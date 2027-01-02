@@ -15,6 +15,7 @@ using Duende.IdentityModel;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Udap.Common.Certificates;
+using Udap.Common.Models;
 using Udap.Model;
 using Udap.Model.Registration;
 using Udap.Model.Statement;
@@ -201,15 +202,16 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
             udapMetaData.ScopesSupported = udapMetadataConfig.ScopesSupported;
         }
 
-        var certificate = await Load(udapMetadataConfig, baseUrl, token);
+        var issued = await Load(udapMetadataConfig, baseUrl, token);
 
-        if (certificate == null)
+        if (issued == null)
         {
             var sanitizedCommunity = System.Web.HttpUtility.UrlEncode(community)?.Replace(Environment.NewLine, "").Replace("\n", "").Replace("\r", "");
             _logger.LogWarning("Missing default community certificate: {Community}", sanitizedCommunity);
             return null;
         }
 
+        var certificate = issued.Certificate;
         var now = DateTime.UtcNow;
 
         var (iss, sub) = ResolveIssuer(baseUrl, certificate);
@@ -248,7 +250,7 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
 
         var jwtPayload = new JwtPayLoadExtension(signedClaims);
 
-        var builder = SignedSoftwareStatementBuilder<ISoftwareStatementSerializer>.Create(certificate, jwtPayload);
+        var builder = SignedSoftwareStatementBuilder<ISoftwareStatementSerializer>.Create(X5cOf(udapMetadataConfig, issued), jwtPayload);
 
         //
         // RFC 7518 section 3.4 ties the JWS algorithm to the ECDSA curve: ES256 = P-256, ES384 = P-384,
@@ -282,7 +284,29 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
         return (resolved, resolved);
     }
 
-    private async Task<X509Certificate2?> Load(UdapMetadataConfig udapMetadataConfig, string baseUrl, CancellationToken token)
+    /// <summary>
+    /// The certificates of the signed metadata's <c>x5c</c> header: the signing certificate alone, or followed by
+    /// its issuing intermediates in a community that asks for them.
+    /// </summary>
+    private List<X509Certificate2> X5cOf(UdapMetadataConfig udapMetadataConfig, IssuedCertificate issued)
+    {
+        if (!udapMetadataConfig.IncludeIssuingIntermediateInX5c)
+        {
+            return [issued.Certificate];
+        }
+
+        if (issued.Intermediates.Count == 0)
+        {
+            _logger.LogWarning(
+                "Community {Community} asks for the issuing intermediate in the signed metadata's x5c header, but none is known for certificate {Thumbprint}. " +
+                "Add the intermediate to the PKCS#12 file or to the community's Intermediates.",
+                udapMetadataConfig.Community, issued.Thumbprint);
+        }
+
+        return issued.GetX5cCertificates();
+    }
+
+    private async Task<IssuedCertificate?> Load(UdapMetadataConfig udapMetadataConfig, string baseUrl, CancellationToken token)
     {
         var store = await _certificateStore.Resolve(token);
         var normalizedBaseUrl = new Uri(baseUrl.TrimEnd('/')).AbsoluteUri;
@@ -310,6 +334,6 @@ public class UdapMetaDataBuilder<TUdapMetadataOptions, TUdapMetadata>
             return null;
         }
 
-        return entity.Certificate;
+        return entity;
     }
 }
